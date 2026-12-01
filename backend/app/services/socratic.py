@@ -103,6 +103,7 @@ class DialogueState:
     objectives: list[str]
     covered: list[int]
     history: list[dict[str, str]]
+    session_text: str = ""
 
 
 def ensure_objectives(
@@ -176,6 +177,7 @@ def build_state(
     chapter: Chapter,
     plan_objectives: list[str] | None,
     max_turns: int | None = None,
+    session_text: str = "",
 ) -> DialogueState:
     objectives = ensure_objectives(db, chapter, plan_objectives)
     limit = max_turns or settings.socratic_max_turns
@@ -196,6 +198,7 @@ def build_state(
         objectives=objectives,
         covered=_covered_from_messages(db, reading_session.id or 0),
         history=history,
+        session_text=session_text,
     )
 
 
@@ -218,17 +221,17 @@ def _covered_from_messages(db: Session, session_id: int) -> list[int]:
     return covered
 
 
-def context_text(chapter: Chapter) -> str:
-    """Chapter text limited to the configured context budget."""
-    text = chapter.text or ""
+def context_text(chapter: Chapter, session_text: str = "") -> str:
+    """Session/chapter text limited to the configured context budget."""
+    text = session_text or chapter.text or ""
     limit = settings.socratic_context_chars
     if len(text) <= limit:
         return text
     truncated = text[:limit]
     return (
         truncated
-        + "\n\n[... chapter text truncated for the context window; the dialogue "
-        "still covers the whole chapter's objectives ...]"
+        + "\n\n[... text truncated for the context window; the dialogue still "
+        "covers the whole session's objectives ...]"
     )
 
 
@@ -244,7 +247,7 @@ def system_message(state: DialogueState, chapter: Chapter) -> str:
         f"Chapter title: {chapter.title}\n"
         f"Chapter pages: {chapter.start_page}-{chapter.end_page}\n\n"
         f"Chapter content (reference for you only — never quote it verbatim):\n"
-        f"---\n{context_text(chapter)}\n---\n"
+        f"---\n{context_text(chapter, state.session_text)}\n---\n"
         f"Maximum remaining questions before you must close: "
         f"{max(0, state.max_turns - state.turn)}.\n"
         "Start with the first probing question now."
@@ -271,26 +274,27 @@ def stream_turn(
     result = TurnResult(covered=[], gaps=[], covered_objectives=[])
 
     def generator():
-        buffer = ""
+        body: list[str] = []
         pending = ""
         for raw_delta in llm_client.stream_chat_completion(messages):
-            buffer += raw_delta
             pending += raw_delta
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
                 line = line.strip()
                 if not line:
                     continue
-                marker = _consume_marker(line, result)
-                if marker:
+                if _consume_marker(line, result):
                     continue
+                body.append(line)
                 yield line + "\n"
         if pending.strip():
             line = pending.strip()
             if not _consume_marker(line, result):
+                body.append(line)
                 yield line + "\n"
 
-        _finalize(state, result, buffer)
+        result.text = "\n".join(body).strip()
+        _finalize(state, result)
 
     return generator(), result
 
@@ -322,8 +326,7 @@ def _consume_marker(line: str, result: TurnResult) -> bool:
     return False
 
 
-def _finalize(state: DialogueState, result: TurnResult, buffer: str) -> None:
-    result.text = result.text.strip()
+def _finalize(state: DialogueState, result: TurnResult) -> None:
     result.covered_objectives = [
         state.objectives[i] for i in result.covered if 0 <= i < len(state.objectives)
     ]

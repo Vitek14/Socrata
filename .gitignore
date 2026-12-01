@@ -20,6 +20,13 @@ media/
 *.db
 *.sqlite3
 
+# Local LLM tooling (not part of the app)
+ollama-dist/
+.ollama-models/
+ollama*.zip
+ollama-serve.log
+*.log
+
 # Env
 .env
 .env.local

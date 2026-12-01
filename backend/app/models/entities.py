@@ -90,6 +90,8 @@ class PlanSession(TimestampMixin, table=True):
     page_end: int = 0
     estimated_minutes: int = 30
     objectives: list[str] = Field(default_factory=list, sa_column=_json_column())
+    # Concatenated text of the chapters covered by this session.
+    text: str = Field(default="", sa_column=Column(Text))
 
 
 class ReadingSession(TimestampMixin, table=True):

@@ -17,12 +17,12 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.core.config import settings
 from app.core.db import get_db
 from app.crud import projects as crud
-from app.models import Chapter, ImageAsset, KnowledgeGap, LearningPlan, Project
+from app.models import Chapter, KnowledgeGap, Project
 from app.schemas import (
     GapCreate,
     GapUpdate,
@@ -85,9 +85,9 @@ def _gap_out(gap: KnowledgeGap, chapter_titles: dict[int, str]) -> KnowledgeGapO
 
 @router.post("", response_model=ProjectBrief, status_code=status.HTTP_201_CREATED)
 async def create_project(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> ProjectBrief:
     """Upload a PDF and start parsing it in the background."""
@@ -212,7 +212,9 @@ def get_project(project_id: int, db: Session = Depends(get_db)) -> ProjectDetail
     )
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None
+)
 def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
     project = _project_or_404(db, project_id)
     media_dir = settings.media_root / str(project_id)
@@ -332,7 +334,9 @@ def update_gap(
     return _gap_out(gap, titles)
 
 
-@router.delete("/{project_id}/gaps/{gap_id}", status_code=204)
+@router.delete(
+    "/{project_id}/gaps/{gap_id}", status_code=204, response_model=None
+)
 def delete_gap(project_id: int, gap_id: int, db: Session = Depends(get_db)) -> None:
     gap = db.get(KnowledgeGap, gap_id)
     if gap is None or gap.project_id != project_id:

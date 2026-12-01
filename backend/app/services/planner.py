@@ -152,6 +152,10 @@ def generate_plan(
 
         objectives = [str(o).strip() for o in (item.get("objectives") or []) if str(o).strip()]
 
+        session_text = "\n\n".join(
+            chapter_by_index[i].text for i in indexes if chapter_by_index[i].text
+        )
+
         plan_session = PlanSession(
             plan_id=plan.id or 0,
             project_id=project.id or 0,
@@ -163,6 +167,7 @@ def generate_plan(
             page_end=page_end,
             estimated_minutes=minutes,
             objectives=objectives,
+            text=session_text,
         )
         session.add(plan_session)
         plan_sessions.append(plan_session)

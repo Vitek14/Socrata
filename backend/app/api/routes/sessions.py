@@ -10,10 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
-from app.core.config import settings
 from app.core.db import get_db
 from app.crud import projects as crud
-from app.models import Chapter, KnowledgeGap, PlanSession, ReadingSession, SocraticMessage
+from app.models import Chapter, PlanSession, ReadingSession, SocraticMessage
 from app.schemas import (
     ChapterOut,
     PlanSessionOut,
@@ -203,9 +202,12 @@ def start_socratic(
 
     plan_session = db.get(PlanSession, session.plan_session_id)
     objectives = plan_session.objectives if plan_session else []
+    session_text = plan_session.text if plan_session else ""
     max_turns = payload.max_turns if payload else None
 
-    state = socratic.build_state(db, session, chapter, objectives, max_turns)
+    state = socratic.build_state(
+        db, session, chapter, objectives, max_turns, session_text=session_text
+    )
     return _stream_dialogue(db, session, chapter, state, user_message=None)
 
 
@@ -226,7 +228,10 @@ def reply_socratic(
 
     plan_session = db.get(PlanSession, session.plan_session_id)
     objectives = plan_session.objectives if plan_session else []
-    state = socratic.build_state(db, session, chapter, objectives, None)
+    session_text = plan_session.text if plan_session else ""
+    state = socratic.build_state(
+        db, session, chapter, objectives, None, session_text=session_text
+    )
     return _stream_dialogue(db, session, chapter, state, user_message=payload.content)
 
 

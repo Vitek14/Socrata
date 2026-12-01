@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 
 def ingest_project(project_id: int, pdf_path: Path) -> None:
     """Parse the PDF and update the project.  Safe to run in a background task."""
-    from sqlmodel import SQLModel
-
     with Session(engine) as db:
         project = db.get(Project, project_id)
         if project is None:
@@ -90,4 +88,4 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             db.add(project)
             db.commit()
         finally:
-            SQLModel.metadata.clear() if False else None
+            pass
