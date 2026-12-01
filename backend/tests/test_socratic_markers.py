@@ -11,6 +11,7 @@ from app.services.socratic import (  # noqa: E402
     TurnResult,
     _consume_marker,
     _is_assessment,
+    _is_duplicate,
     _strip_markers,
     detect_gaps_in_answer,
 )
@@ -36,6 +37,13 @@ def test_marker_variants() -> None:
     check(
         "covered empty list",
         _consume_marker("[[COVERED:[]]]", result) and result.covered == [],
+        str(result.covered),
+    )
+
+    result = TurnResult()
+    check(
+        "covered with quoted indices",
+        _consume_marker('[[COVERED:["0", "1"]]]', result) and result.covered == [0, 1],
         str(result.covered),
     )
 
@@ -119,11 +127,34 @@ def test_answer_gap_detection() -> None:
     check("no false gap", gaps == [], str(gaps))
 
 
+def test_duplicate_detection() -> None:
+    existing = set()
+    check("first gap is new", not _is_duplicate("how the multi-head splits", existing))
+    existing.add("how the multi-head splits")
+
+    check(
+        "model phrasing merges with answer phrasing",
+        _is_duplicate(
+            "I don't understand how the multi-head attention splits into multiple heads.",
+            existing,
+        ),
+    )
+    check(
+        "identical text merges",
+        _is_duplicate("how the multi-head splits", existing),
+    )
+    check(
+        "different gap is kept",
+        not _is_duplicate("why positional encoding is needed", existing),
+    )
+
+
 if __name__ == "__main__":
     test_marker_variants()
     test_strip_markers()
     test_assessment_filter()
     test_answer_gap_detection()
+    test_duplicate_detection()
     print()
     if failures:
         print(f"{len(failures)} FAILURES: {failures}")

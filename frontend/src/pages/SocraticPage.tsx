@@ -15,6 +15,17 @@ interface Bubble {
   kind?: "question" | "answer" | "closing";
 }
 
+/**
+ * Remove the reserved markers the backend uses for coverage and gaps.
+ * Messages stored before the backend learned to strip them may still carry
+ * them, so the UI cleans them up too.
+ */
+function stripMarkers(text: string): string {
+  return text
+    .replace(/\[\[(?:STATUS:(?:ask|close)|COVERED:\[[^\]]*\]|GAPS:\[[^\]]*\])\]\]/g, "")
+    .trim();
+}
+
 export function SocraticPage() {
   const { projectId, sessionId } = useParams();
   const id = Number(projectId);
@@ -50,12 +61,23 @@ export function SocraticPage() {
     setBubbles(
       history.data.map((message) => ({
         role: message.role,
-        content: message.content,
+        content: stripMarkers(message.content),
         kind: message.kind,
       })),
     );
     if (history.data.some((message) => message.kind === "closing")) setDone(true);
   }, [history.data, bubbles.length]);
+
+  // Restore the objectives already demonstrated (the backend persists them).
+  useEffect(() => {
+    if (!session.data?.covered_objectives?.length) return;
+    setCovered(session.data.covered_objectives);
+    setRemaining(
+      (session.data.chapter?.learning_objectives ?? []).filter(
+        (objective) => !session.data!.covered_objectives.includes(objective),
+      ),
+    );
+  }, [session.data]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -73,7 +95,10 @@ export function SocraticPage() {
           const last = previous[previous.length - 1];
           if (last.role !== "assistant") return previous;
           const updated = [...previous];
-          updated[updated.length - 1] = { ...last, content: last.content + text };
+          updated[updated.length - 1] = {
+            ...last,
+            content: stripMarkers(last.content + text),
+          };
           return updated;
         }),
       onTurn: (payload) => {

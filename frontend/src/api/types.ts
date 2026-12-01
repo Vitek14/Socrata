@@ -65,6 +65,7 @@ export interface ReadingSession {
   created_at: string;
   chapter: Chapter | null;
   plan_session: PlanSession | null;
+  covered_objectives: string[];
 }
 
 export interface KnowledgeGap {

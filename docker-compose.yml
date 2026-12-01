@@ -44,7 +44,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
 
   # Optional alternative local provider (OpenAI-compatible server on :11434).
   # Enable with:  docker compose --profile ollama up -d

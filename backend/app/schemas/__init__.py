@@ -103,6 +103,9 @@ class ReadingSessionOut(ORMModel):
     created_at: dt.datetime
     chapter: ChapterOut | None = None
     plan_session: PlanSessionOut | None = None
+    # Objectives the student has already demonstrated, so the UI can restore
+    # its state after a reload.
+    covered_objectives: list[str] = Field(default_factory=list)
 
 
 class SocraticStartRequest(BaseModel):

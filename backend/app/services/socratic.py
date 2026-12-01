@@ -34,10 +34,13 @@ STATUS_RE = re.compile(r"^\[\[STATUS:(ask|close)\]\]\s*$")
 COVERED_RE = re.compile(r"^\[\[COVERED:(\[?[\d,\s]*\]?)\]\]\s*$")
 GAPS_RE = re.compile(r"^\[\[GAPS:(\[.*\])\]\]\s*$")
 
-# Matches a marker anywhere in the text, in either bracket style.
+# Matches a marker anywhere in the text.  Indices may be written as bare
+# numbers or as JSON strings, and the list brackets are optional:
+# [[COVERED:0,2]], [[COVERED:[0,2]]] and [[COVERED:["0", "2"]]] are all valid.
+_INDEX = r"(?:[0-9]+|[\"'][0-9]+[\"'])"
 MARKER_RE = re.compile(
     r"\[\[(?:STATUS:(?P<status>ask|close)"
-    r"|COVERED:(?P<covered>\[?[\d,\s]*\]?)"
+    rf"|COVERED:(?P<covered>\[?(?:{_INDEX}(?:\s*,\s*{_INDEX})*)?\]?)"
     r"|GAPS:(?P<gaps>\[.*\]))\]\]",
     re.DOTALL,
 )
@@ -339,9 +342,11 @@ def _consume_marker(line: str, result: TurnResult) -> bool:
 
     if match.group("covered") is not None:
         raw = match.group("covered").strip().strip("[]")
-        result.covered = [
-            int(part) for part in raw.split(",") if part.strip().isdigit()
-        ]
+        result.covered = []
+        for part in raw.split(","):
+            cleaned = part.strip().strip("\"'")
+            if cleaned.isdigit():
+                result.covered.append(int(cleaned))
         return True
 
     if match.group("gaps") is not None:
@@ -435,6 +440,38 @@ def _is_assessment(text: str, objectives: list[str] | None = None) -> bool:
     return False
 
 
+def _normalize(text: str) -> str:
+    """Lowercase and strip filler words so two phrasings can be compared."""
+    lowered = text.strip().lower()
+    lowered = re.sub(r"^(i (do not|don't) understand|i am not sure about|)\s*", "", lowered)
+    lowered = re.sub(r"[^a-z0-9 ]+", " ", lowered)
+    return re.sub(r"\s+", " ", lowered).strip()
+
+
+def _is_duplicate(text: str, existing: set[str]) -> bool:
+    """True if ``text`` says the same thing as something already recorded."""
+    normalized = _normalize(text)
+    if not normalized:
+        return True
+    words = set(normalized.split())
+    for other in existing:
+        other_normalized = _normalize(other)
+        if not other_normalized:
+            continue
+        if normalized == other_normalized:
+            return True
+        # One is a prefix of the other ("how scaling works" / "how scaling
+        # works in detail").
+        if normalized.startswith(other_normalized) or other_normalized.startswith(normalized):
+            return True
+        other_words = set(other_normalized.split())
+        if words and other_words:
+            overlap = len(words & other_words) / min(len(words), len(other_words))
+            if overlap >= 0.8:
+                return True
+    return False
+
+
 def persist_turn(
     db: Session,
     reading_session: ReadingSession,
@@ -486,6 +523,8 @@ def persist_turn(
         ).all()
     }
 
+    # The model's own gap list and the heuristic scan of the student's answer
+    # often describe the same thing, so near-duplicates are merged.
     gap_texts = list(result.gaps)
     if user_content:
         gap_texts.extend(detect_gaps_in_answer(user_content))
@@ -495,6 +534,8 @@ def persist_turn(
         if not cleaned or cleaned.lower() in existing:
             continue
         if _is_assessment(cleaned, state_objectives):
+            continue
+        if _is_duplicate(cleaned, existing):
             continue
         existing.add(cleaned.lower())
         gap = KnowledgeGap(

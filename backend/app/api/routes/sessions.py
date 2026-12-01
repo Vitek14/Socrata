@@ -151,6 +151,7 @@ def _first_chapter(db: Session, chapter_ids: list[int]):
 def _reading_session_out(db: Session, session: ReadingSession) -> ReadingSessionOut:
     chapter = db.get(Chapter, session.chapter_id)
     plan_session = db.get(PlanSession, session.plan_session_id)
+    covered = _covered_objectives(db, session, plan_session)
     return ReadingSessionOut(
         id=session.id or 0,
         project_id=session.project_id,
@@ -162,7 +163,35 @@ def _reading_session_out(db: Session, session: ReadingSession) -> ReadingSession
         created_at=session.created_at,
         chapter=_chapter_out(chapter) if chapter else None,
         plan_session=_plan_session_out(plan_session) if plan_session else None,
+        covered_objectives=covered,
     )
+
+
+def _covered_objectives(
+    db: Session, session: ReadingSession, plan_session: PlanSession | None
+) -> list[str]:
+    """Learning objectives the student already demonstrated."""
+    import json
+
+    objectives: list[str] = []
+    if plan_session is not None:
+        objectives = list(plan_session.objectives)
+    if not objectives and session.chapter_id:
+        chapter = db.get(Chapter, session.chapter_id)
+        if chapter is not None:
+            objectives = list(chapter.learning_objectives)
+
+    indexes: set[int] = set()
+    for message in crud.list_messages(db, session.id or 0):
+        if message.kind != "covered":
+            continue
+        try:
+            for value in json.loads(message.content):
+                indexes.add(int(value))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+
+    return [o for index, o in enumerate(objectives) if index in indexes]
 
 
 @router.get("/project/{project_id}", response_model=list[ReadingSessionOut])
