@@ -44,14 +44,16 @@ def list_models() -> dict[str, object]:
 
 @router.get("/ping")
 def ping() -> dict[str, object]:
-    """Send a one-token completion to verify the provider actually answers."""
+    """Send a short completion to verify the provider actually answers."""
     try:
         text = llm_client.chat_completion_text(
             [
                 {"role": "system", "content": "Reply with a single word."},
                 {"role": "user", "content": "ping"},
             ],
-            max_tokens=8,
+            # Reasoning models spend tokens on their chain of thought before
+            # answering, so the budget has to leave room for the answer.
+            max_tokens=200,
         )
     except Exception as exc:
         raise HTTPException(
