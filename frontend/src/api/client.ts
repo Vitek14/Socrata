@@ -37,7 +37,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         detail = body.detail.map((d: { msg: string }) => d.msg).join("; ");
       }
     } catch {
-      /* keep default detail */
+      // A proxy (nginx) answers with an HTML error page, so the status code
+      // is all we have. Spell out the common ones.
+      if (response.status === 413) {
+        detail = "The file is too large for the server to accept.";
+      } else if (response.status === 502) {
+        detail = "The backend is not reachable.";
+      }
     }
     throw new ApiError(response.status, detail);
   }
