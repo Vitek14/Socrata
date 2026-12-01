@@ -37,3 +37,6 @@ ollama-serve.log
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local tooling logs
+backend/.pip-*.log
