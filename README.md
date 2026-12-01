@@ -46,8 +46,22 @@ No provider-specific logic exists anywhere else in the codebase.
 
 ### Running a local llama.cpp server
 
+Any llama.cpp build that speaks the OpenAI API works. A helper script is
+included:
+
+```powershell
+# Windows
+.\scripts\start-llama-server.ps1 -Model "G:\models\qwen2.5-7b-instruct-q4_k_m.gguf"
+```
+
 ```bash
-# any llama.cpp build that speaks the OpenAI API
+# Linux / macOS
+./scripts/start-llama-server.sh /path/to/model.gguf
+```
+
+Or run it directly:
+
+```bash
 llama-server -m ./models/qwen2.5-7b-instruct-q4_k_m.gguf --port 8080 --host 0.0.0.0
 ```
 
@@ -60,6 +74,18 @@ curl http://localhost:8080/v1/models
 Inside Docker, `host.docker.internal` is wired to the host's gateway
 (`extra_hosts: host.docker.internal:host-gateway`), so the default
 `LLM_BASE_URL` reaches a host-run server with no extra configuration.
+
+> `LLM_API_KEY` may be left empty for llama.cpp — the backend sends a
+> placeholder. `LLM_MODEL` is only a label for local servers (llama-server
+> serves one model regardless); set it to the real id for cloud providers.
+
+**Check the wiring at any time:**
+
+```bash
+curl http://localhost:8000/api/llm/config   # what the backend is using
+curl http://localhost:8000/api/llm/models  # models the provider exposes
+curl http://localhost:8000/api/llm/ping    # one-token round trip
+```
 
 > The `ollama` service in `docker-compose.yml` is present but commented out.
 > Uncomment it (or use `docker compose --profile ollama up -d`), pull a model
@@ -132,6 +158,9 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/health` | Liveness + configured LLM target |
+| `GET` | `/api/llm/config` | The LLM settings the backend is using (key masked) |
+| `GET` | `/api/llm/models` | Models the configured provider exposes |
+| `GET` | `/api/llm/ping` | One-token round trip to verify the provider answers |
 | `POST` | `/api/projects` | Upload a PDF (multipart). Returns the project immediately; parsing runs in the background |
 | `GET` | `/api/projects` | List projects |
 | `GET` | `/api/projects/{id}` | Full project detail (chapters, images, plan, sessions, gaps) |

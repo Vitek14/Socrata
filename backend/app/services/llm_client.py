@@ -53,7 +53,13 @@ def reset_client() -> None:
 
 
 def model_name() -> str:
-    return settings.llm_model or "unset"
+    """The model id sent to the provider.
+
+    ``LLM_MODEL`` is never hardcoded.  When it is unset we fall back to a
+    generic id: local servers such as llama.cpp serve a single model and
+    generally ignore the field, while cloud providers require a real id.
+    """
+    return settings.llm_model.strip() or "local-model"
 
 
 def chat_completion(
@@ -65,11 +71,8 @@ def chat_completion(
     response_format: dict[str, Any] | None = None,
 ) -> Any:
     """Single chat completion call.  Returns the response object (or a stream)."""
-    if not settings.llm_model:
-        raise RuntimeError("LLM_MODEL is not configured")
-
     kwargs: dict[str, Any] = {
-        "model": settings.llm_model,
+        "model": model_name(),
         "messages": messages,
         "stream": stream,
         "temperature": settings.llm_temperature if temperature is None else temperature,
@@ -96,11 +99,8 @@ def chat_completion_text(
 
 def stream_chat_completion(messages: list[dict[str, Any]]) -> Iterator[str]:
     """Yield text deltas from a streaming chat completion."""
-    if not settings.llm_model:
-        raise RuntimeError("LLM_MODEL is not configured")
-
     stream = get_client().chat.completions.create(
-        model=settings.llm_model,
+        model=model_name(),
         messages=messages,
         stream=True,
         temperature=settings.llm_temperature,

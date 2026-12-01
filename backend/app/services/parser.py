@@ -16,13 +16,14 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# A "chapter" boundary is detected from heading-like lines in the text.
-CHAPTER_PATTERNS = [
-    re.compile(r"^\s*(?:chapter|chap\.?|unit|part|section)\s+([0-9IVXLCDM]+)\b", re.IGNORECASE),
-    re.compile(r"^\s*([0-9]+)\.\s+([A-Z][^\n]{2,80})$"),
-]
-
 MAX_HEADING_LEN = 120
+
+# Docling label -> outline level.  Lower level == closer to the top.
+HEADING_LABELS = {
+    "title": 1,
+    "section_header": 2,
+    "page_header": 3,
+}
 
 
 @dataclass
@@ -78,17 +79,21 @@ def _run_docling(pdf_path: Path, media_dir: Path) -> ParsedDocument:
     parsed = ParsedDocument()
 
     # --- pages -----------------------------------------------------------
-    for page_no, page in enumerate(doc.pages, start=1):
+    page_sizes: dict[int, tuple[float, float]] = {}
+    for page in doc.pages:
+        size = getattr(page, "size", None)
+        if size is not None:
+            page_sizes[int(page.page_no)] = (float(size.width), float(size.height))
+
+    for page_no in range(1, len(doc.pages) + 1):
         try:
-            page_text = page.export_to_markdown()
+            text = doc.export_to_markdown(page_no=page_no)
         except Exception:  # pragma: no cover - defensive
-            page_text = ""
-        if not page_text.strip():
-            page_text = getattr(page, "text", "") or ""
-        width = float(getattr(page, "width", 0.0) or 0.0)
-        height = float(getattr(page, "height", 0.0) or 0.0)
+            logger.debug("export_to_markdown failed for page %s", page_no, exc_info=True)
+            text = ""
+        width, height = page_sizes.get(page_no, (0.0, 0.0))
         parsed.pages.append(
-            ParsedPage(page_number=page_no, text=page_text, width=width, height=height)
+            ParsedPage(page_number=page_no, text=text, width=width, height=height)
         )
 
     # --- pictures -------------------------------------------------------
@@ -102,14 +107,23 @@ def _run_docling(pdf_path: Path, media_dir: Path) -> ParsedDocument:
             prov = picture.prov[0] if picture.prov else None
             if prov is not None:
                 page_no = int(getattr(prov, "page_no", 1) or 1)
-            bbox = [float(v) for v in (picture.bbox.as_tuple() if picture.bbox else [])]
+                box = prov.bbox
+                if box is not None:
+                    bbox = [
+                        float(box.l),
+                        float(box.t),
+                        float(box.r),
+                        float(box.b),
+                    ]
         except Exception:  # pragma: no cover - defensive
             logger.debug("Could not read picture metadata", exc_info=True)
 
         filename = f"image_{counter:04d}.png"
         target = media_dir / filename
         try:
-            pil_image = picture.get_image()
+            pil_image = picture.get_image(doc)
+            if pil_image is None:
+                continue
             pil_image.save(target)
         except Exception:
             logger.warning("Failed to save picture %s", filename, exc_info=True)
@@ -128,47 +142,44 @@ def _run_docling(pdf_path: Path, media_dir: Path) -> ParsedDocument:
         )
 
     # --- outline --------------------------------------------------------
-    parsed.outline = _build_outline(doc, parsed)
+    parsed.outline = _build_outline(doc)
     return parsed
 
 
-def _build_outline(doc: Any, parsed: ParsedDocument) -> list[dict[str, Any]]:
+def _build_outline(doc: Any) -> list[dict[str, Any]]:
     """Collect headings from Docling's document structure."""
     outline: list[dict[str, Any]] = []
     try:
         for item in doc.texts:
-            label = getattr(item, "label", "")
-            if "heading" in str(label).lower():
-                text = (getattr(item, "text", "") or "").strip()
-                if not text:
-                    continue
-                outline.append(
-                    {
-                        "title": text[:MAX_HEADING_LEN],
-                        "level": _heading_level(label),
-                        "page": _page_of_prov(item, parsed),
-                    }
-                )
+            label = str(getattr(item, "label", "") or "")
+            if label not in HEADING_LABELS:
+                continue
+            text = (getattr(item, "text", "") or "").strip()
+            if not text or len(text) > MAX_HEADING_LEN:
+                continue
+            page = _page_of_prov(item)
+            if page is None:
+                continue
+            outline.append(
+                {
+                    "title": text,
+                    "level": HEADING_LABELS[label],
+                    "page": page,
+                }
+            )
     except Exception:  # pragma: no cover - defensive
         logger.debug("Heading extraction failed", exc_info=True)
     return outline
 
 
-def _heading_level(label: str) -> int:
-    match = re.search(r"(\d+)", str(label))
-    if match:
-        return max(1, int(match.group(1)))
-    return 1
-
-
-def _page_of_prov(item: Any, parsed: ParsedDocument) -> int:
+def _page_of_prov(item: Any) -> int | None:
     try:
         prov = item.prov[0] if item.prov else None
         if prov is not None:
             return int(getattr(prov, "page_no", 1) or 1)
     except Exception:  # pragma: no cover - defensive
         pass
-    return parsed.pages[0].page_number if parsed.pages else 1
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -234,9 +245,7 @@ def _outline_from_text(parsed: ParsedDocument) -> list[dict[str, Any]]:
                 )
                 continue
             if re.match(r"^(\d+\.|[A-Z]\.)\s+\S", stripped) and len(stripped.split()) <= 12:
-                outline.append(
-                    {"title": stripped, "level": 2, "page": page.page_number}
-                )
+                outline.append({"title": stripped, "level": 2, "page": page.page_number})
     return outline
 
 
@@ -250,33 +259,27 @@ def segment_chapters(
 
     Returns a list of dicts: title, start_page, end_page, text, headings.
     """
-    boundaries: list[tuple[int, str, int]] = []  # (page, title, level)
+    # Only level <= 2 headings become chapter boundaries; level 3 stays a
+    # sub-heading inside the chapter it belongs to.
+    boundaries: list[tuple[int, str]] = []
+    last_page = 0
     for entry in parsed.outline:
         title = str(entry.get("title", "")).strip()
         page = int(entry.get("page", 1) or 1)
         level = int(entry.get("level", 1) or 1)
-        if not title:
+        if not title or level > 2:
             continue
-        if level <= 2 and len(title) <= MAX_HEADING_LEN:
-            boundaries.append((page, title, level))
-
-    # Only keep boundaries that advance the page (monotonic, first wins).
-    filtered: list[tuple[int, str, int]] = []
-    last_page = 0
-    for page, title, level in boundaries:
         if page > last_page:
-            filtered.append((page, title, level))
+            boundaries.append((page, title))
             last_page = page
 
-    if len(filtered) < 2:
+    if len(boundaries) < 2:
         return _split_by_pages(parsed, target_chapters)
 
-    chapters: list[dict[str, Any]] = []
     total_pages = max(parsed.page_count, 1)
-    for index, (page, title, level) in enumerate(filtered):
-        end_page = (
-            filtered[index + 1][0] - 1 if index + 1 < len(filtered) else total_pages
-        )
+    chapters: list[dict[str, Any]] = []
+    for index, (page, title) in enumerate(boundaries):
+        end_page = boundaries[index + 1][0] - 1 if index + 1 < len(boundaries) else total_pages
         end_page = max(end_page, page)
         text = "\n\n".join(
             p.text for p in parsed.pages if page <= p.page_number <= end_page
@@ -328,12 +331,11 @@ def _split_by_pages(parsed: ParsedDocument, target_chapters: int) -> list[dict[s
 # --------------------------------------------------------------------------
 def parse_pdf(pdf_path: Path, media_dir: Path) -> tuple[ParsedDocument, str]:
     """Parse a PDF.  Returns (document, parser_name)."""
-    parser_name = "docling"
     try:
         parsed = _run_docling(pdf_path, media_dir)
         if parsed.page_count == 0:
             raise RuntimeError("Docling returned no pages")
-        return parsed, parser_name
+        return parsed, "docling"
     except Exception:
         logger.warning("Docling parsing failed, falling back to PyMuPDF", exc_info=True)
         parsed = _run_pymupdf(pdf_path, media_dir)

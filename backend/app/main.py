@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import projects, sessions
+from app.api.routes import llm, projects, sessions
 from app.core.config import settings
 from app.core.db import create_db_and_tables
 
@@ -48,6 +48,7 @@ app.add_middleware(
 
 app.include_router(projects.router)
 app.include_router(sessions.router)
+app.include_router(llm.router)
 
 
 @app.get("/api/health", tags=["meta"])

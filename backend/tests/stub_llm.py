@@ -119,15 +119,16 @@ class Handler(BaseHTTPRequestHandler):
             str(m.get("content", "")) for m in messages if m.get("role") == "user"
         )
 
-        if "learning planner" in system_prompt:
-            content = _plan_reply()
-        elif "learning objectives" in system_prompt:
-            content = _objectives_reply()
-        elif "Socratic" in system_prompt:
+        # Order matters: the Socratic prompt is the most specific.
+        if "Socratic tutor" in system_prompt:
             with LOCK:
                 turn = STATE["turn"]
                 STATE["turn"] += 1
             content = _socratic_reply(turn)
+        elif "learning planner" in system_prompt:
+            content = _plan_reply()
+        elif "learning objectives" in system_prompt:
+            content = _objectives_reply()
         else:
             content = "ok"
 
@@ -135,6 +136,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
             self.end_headers()
             chunks = re.findall(r"\S+\s*", content) or [content]
             for chunk in chunks:
@@ -161,6 +163,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(done)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
+            self.close_connection = True
             return
 
         self._send_json(
