@@ -1,0 +1,78 @@
+"""Application settings, loaded from environment variables / .env."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(BACKEND_DIR / ".env", BACKEND_DIR.parent / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "Socrata"
+    debug: bool = False
+
+    # --- Database -------------------------------------------------------
+    # PostgreSQL in Docker Compose; SQLite works for local development.
+    database_url: str = "sqlite:///./socrata.db"
+
+    # --- Storage --------------------------------------------------------
+    storage_dir: Path = BACKEND_DIR / "storage"
+    media_dirname: str = "media"
+
+    # --- LLM (OpenAI-compatible) ---------------------------------------
+    llm_base_url: str = "http://localhost:8080/v1"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout: float = 300.0
+    llm_max_tokens: int = 1200
+    llm_temperature: float = 0.7
+
+    # Optional OpenRouter attribution headers
+    openrouter_site_url: str = ""
+    openrouter_site_name: str = ""
+
+    # --- Socratic dialogue ---------------------------------------------
+    socratic_max_turns: int = 6
+    socratic_min_turns: int = 2
+    # Characters of chapter text sent to the LLM for the dialogue.
+    socratic_context_chars: int = 12000
+
+    # --- CORS -----------------------------------------------------------
+    cors_origins: str = "*"
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.storage_dir / "uploads"
+
+    @property
+    def media_root(self) -> Path:
+        return self.storage_dir / self.media_dirname
+
+    @property
+    def media_base_url(self) -> str:
+        return f"/{self.media_dirname}"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        if self.cors_origins.strip() == "*":
+            return ["*"]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.storage_dir.mkdir(parents=True, exist_ok=True)
+    settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    settings.media_root.mkdir(parents=True, exist_ok=True)
+    return settings
+
+
+settings = get_settings()

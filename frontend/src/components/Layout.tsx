@@ -1,0 +1,81 @@
+import { Link } from "react-router-dom";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+export function Layout({
+  title,
+  subtitle,
+  actions,
+  children,
+  back,
+}: {
+  title: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  back?: { to: string; label: string };
+}) {
+  return (
+    <div className="mx-auto w-full max-w-6xl px-5 py-8">
+      <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          {back ? (
+            <Link
+              to={back.to}
+              className="mb-2 inline-block text-xs text-muted-foreground hover:text-foreground"
+            >
+              ← {back.label}
+            </Link>
+          ) : null}
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {subtitle ? (
+            <div className="mt-1 text-sm text-muted-foreground">{subtitle}</div>
+          ) : null}
+        </div>
+        {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      </header>
+      {children}
+    </div>
+  );
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  const variant =
+    status === "ready"
+      ? "success"
+      : status === "failed"
+        ? "destructive"
+        : "warning";
+  const label =
+    status === "parsing" ? "Parsing…" : status === "ready" ? "Ready" : "Failed";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+        variant === "success" && "bg-emerald-100 text-emerald-800",
+        variant === "destructive" && "bg-red-100 text-red-800",
+        variant === "warning" && "bg-amber-100 text-amber-800",
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+export function ErrorNote({ children }: { children: ReactNode }) {
+  if (!children) return null;
+  return (
+    <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      {children}
+    </div>
+  );
+}
+
+export function Spinner({ label }: { label?: string }) {
+  return (
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" />
+      {label ?? "Loading…"}
+    </div>
+  );
+}

@@ -1,0 +1,93 @@
+"""Background ingestion: parse the uploaded PDF and persist chapters/images."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from sqlmodel import Session
+
+from app.core.config import settings
+from app.core.db import engine
+from app.crud import projects as crud
+from app.models import ImageAsset, Project
+from app.services import parser
+
+logger = logging.getLogger(__name__)
+
+
+def ingest_project(project_id: int, pdf_path: Path) -> None:
+    """Parse the PDF and update the project.  Safe to run in a background task."""
+    from sqlmodel import SQLModel
+
+    with Session(engine) as db:
+        project = db.get(Project, project_id)
+        if project is None:
+            logger.error("Project %s vanished before ingestion", project_id)
+            return
+
+        media_dir = settings.media_root / str(project_id)
+        media_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            parsed, parser_name = parser.parse_pdf(pdf_path, media_dir)
+        except Exception as exc:
+            logger.exception("Parsing failed for project %s", project_id)
+            project.status = "failed"
+            project.error = f"Parsing failed: {exc}"
+            db.add(project)
+            db.commit()
+            return
+
+        try:
+            chapters = parser.segment_chapters(parsed)
+            stored_chapters = crud.replace_chapters(db, project_id, chapters)
+
+            # Attach images to the chapter that contains their page.
+            db.query(ImageAsset).filter(ImageAsset.project_id == project_id).delete()
+            for image in parsed.images:
+                chapter_id = None
+                for chapter in stored_chapters:
+                    if chapter.start_page <= image.page_number <= chapter.end_page:
+                        chapter_id = chapter.id
+                        break
+                db.add(
+                    ImageAsset(
+                        project_id=project_id,
+                        chapter_id=chapter_id,
+                        page_number=image.page_number,
+                        bbox=image.bbox,
+                        path=image.path,
+                        caption=image.caption,
+                    )
+                )
+
+            project.page_count = parsed.page_count
+            project.outline = parsed.outline
+            project.parsed_content = {
+                "parser": parser_name,
+                "pages": [
+                    {"page_number": p.page_number, "text": p.text}
+                    for p in parsed.pages
+                ],
+            }
+            project.status = "ready"
+            project.error = None
+            db.add(project)
+            db.commit()
+            logger.info(
+                "Project %s parsed with %s: %s pages, %s chapters, %s images",
+                project_id,
+                parser_name,
+                parsed.page_count,
+                len(stored_chapters),
+                len(parsed.images),
+            )
+        except Exception as exc:
+            logger.exception("Storing parsed content failed for project %s", project_id)
+            project.status = "failed"
+            project.error = f"Storing parsed content failed: {exc}"
+            db.add(project)
+            db.commit()
+        finally:
+            SQLModel.metadata.clear() if False else None

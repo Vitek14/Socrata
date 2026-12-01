@@ -1,0 +1,99 @@
+export type ChunkSize = "small" | "medium" | "large";
+
+export interface ProjectBrief {
+  id: number;
+  title: string;
+  source_filename: string;
+  status: "parsing" | "ready" | "failed";
+  error: string | null;
+  page_count: number;
+  created_at: string;
+}
+
+export interface Chapter {
+  id: number;
+  project_id: number;
+  index: number;
+  title: string;
+  start_page: number;
+  end_page: number;
+  text: string;
+  headings: { title: string; level: number; page: number }[];
+  learning_objectives: string[];
+}
+
+export interface ImageAsset {
+  id: number;
+  project_id: number;
+  chapter_id: number | null;
+  page_number: number;
+  bbox: number[];
+  path: string;
+  url: string;
+  caption: string;
+}
+
+export interface PlanSession {
+  id: number;
+  order: number;
+  title: string;
+  chapter_indexes: number[];
+  chapter_ids: number[];
+  page_start: number;
+  page_end: number;
+  estimated_minutes: number;
+  objectives: string[];
+}
+
+export interface Plan {
+  id: number;
+  project_id: number;
+  chunk_size: ChunkSize;
+  model: string;
+  created_at: string;
+  sessions: PlanSession[];
+}
+
+export interface ReadingSession {
+  id: number;
+  project_id: number;
+  plan_session_id: number;
+  chapter_id: number;
+  status: "in_progress" | "completed";
+  current_turn: number;
+  summary: string;
+  created_at: string;
+  chapter: Chapter | null;
+  plan_session: PlanSession | null;
+}
+
+export interface KnowledgeGap {
+  id: number;
+  project_id: number;
+  chapter_id: number | null;
+  session_id: number | null;
+  text: string;
+  detail: string;
+  source: "manual" | "detected";
+  resolved: boolean;
+  created_at: string;
+  chapter_title: string | null;
+}
+
+export interface ProjectDetail extends ProjectBrief {
+  outline: { title: string; level: number; page: number }[];
+  chapters: Chapter[];
+  images: ImageAsset[];
+  plan: Plan | null;
+  sessions: ReadingSession[];
+  gaps: KnowledgeGap[];
+}
+
+export interface SocraticMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  turn: number;
+  kind: "question" | "answer" | "closing";
+  created_at: string;
+}

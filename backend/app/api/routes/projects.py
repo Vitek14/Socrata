@@ -1,0 +1,341 @@
+"""Project endpoints: upload, status, plan generation, gaps."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
+from sqlmodel import Session, select
+
+from app.core.config import settings
+from app.core.db import get_db
+from app.crud import projects as crud
+from app.models import Chapter, ImageAsset, KnowledgeGap, LearningPlan, Project
+from app.schemas import (
+    GapCreate,
+    GapUpdate,
+    KnowledgeGapOut,
+    PlanOut,
+    PlanRequest,
+    PlanSessionOut,
+    ProjectBrief,
+    ProjectDetail,
+)
+from app.services import planner
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+ALLOWED_SUFFIXES = {".pdf"}
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+
+
+def _project_or_404(db: Session, project_id: int) -> Project:
+    project = crud.get_project(db, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    return project
+
+
+def _image_url(project_id: int, filename: str) -> str:
+    return f"{settings.media_base_url}/{project_id}/{filename}"
+
+
+def _chapter_out(chapter: Chapter) -> dict[str, Any]:
+    return {
+        "id": chapter.id,
+        "project_id": chapter.project_id,
+        "index": chapter.index,
+        "title": chapter.title,
+        "start_page": chapter.start_page,
+        "end_page": chapter.end_page,
+        "text": chapter.text,
+        "headings": chapter.headings,
+        "learning_objectives": chapter.learning_objectives,
+    }
+
+
+def _gap_out(gap: KnowledgeGap, chapter_titles: dict[int, str]) -> KnowledgeGapOut:
+    return KnowledgeGapOut(
+        id=gap.id or 0,
+        project_id=gap.project_id,
+        chapter_id=gap.chapter_id,
+        session_id=gap.session_id,
+        text=gap.text,
+        detail=gap.detail,
+        source=gap.source,
+        resolved=gap.resolved,
+        created_at=gap.created_at,
+        chapter_title=chapter_titles.get(gap.chapter_id or 0),
+    )
+
+
+@router.post("", response_model=ProjectBrief, status_code=status.HTTP_201_CREATED)
+async def create_project(
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None),
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> ProjectBrief:
+    """Upload a PDF and start parsing it in the background."""
+    filename = file.filename or "document.pdf"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in ALLOWED_SUFFIXES:
+        raise HTTPException(
+            status_code=415, detail=f"Unsupported file type '{suffix}'. Only PDF is supported."
+        )
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(payload) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)",
+        )
+
+    project = crud.create_project(
+        db,
+        title=(title or "").strip() or Path(filename).stem,
+        source_filename=filename,
+        stored_filename=f"pending-{project_stored_name(filename)}",
+    )
+
+    stored = settings.upload_dir / f"project-{project.id}-{_safe_name(filename)}"
+    stored.write_bytes(payload)
+    project.stored_filename = stored.name
+    db.add(project)
+    db.commit()
+
+    from app.services.ingest import ingest_project
+
+    # Parsing runs in the background so the upload response returns immediately.
+    background_tasks.add_task(ingest_project, project.id, stored)
+    db.refresh(project)
+    return ProjectBrief.model_validate(project)
+
+
+def project_stored_name(filename: str) -> str:
+    return _safe_name(filename)
+
+
+def _safe_name(filename: str) -> str:
+    safe = Path(filename).name.replace(" ", "_")
+    return "".join(ch for ch in safe if ch.isalnum() or ch in "._-") or "document.pdf"
+
+
+@router.get("", response_model=list[ProjectBrief])
+def list_projects(db: Session = Depends(get_db)) -> list[ProjectBrief]:
+    return [ProjectBrief.model_validate(p) for p in crud.list_projects(db)]
+
+
+@router.get("/{project_id}", response_model=ProjectDetail)
+def get_project(project_id: int, db: Session = Depends(get_db)) -> ProjectDetail:
+    project = _project_or_404(db, project_id)
+    chapters = crud.list_chapters(db, project_id)
+    images = crud.list_images(db, project_id)
+    plan = crud.get_latest_plan(db, project_id)
+    plan_sessions = crud.list_plan_sessions(db, plan.id) if plan else []
+    reading_sessions = crud.list_reading_sessions(db, project_id)
+    gaps = crud.list_gaps(db, project_id)
+    chapter_titles = {c.id: c.title for c in chapters if c.id is not None}
+
+    plan_out = None
+    if plan is not None:
+        plan_out = PlanOut(
+            id=plan.id or 0,
+            project_id=plan.project_id,
+            chunk_size=plan.chunk_size,
+            model=plan.model,
+            created_at=plan.created_at,
+            sessions=[
+                PlanSessionOut(
+                    id=ps.id or 0,
+                    order=ps.order,
+                    title=ps.title,
+                    chapter_indexes=ps.chapter_indexes,
+                    chapter_ids=ps.chapter_ids,
+                    page_start=ps.page_start,
+                    page_end=ps.page_end,
+                    estimated_minutes=ps.estimated_minutes,
+                    objectives=ps.objectives,
+                )
+                for ps in plan_sessions
+            ],
+        )
+
+    from app.schemas import ChapterOut, ImageOut, ReadingSessionOut
+
+    return ProjectDetail(
+        id=project.id or 0,
+        title=project.title,
+        source_filename=project.source_filename,
+        status=project.status,
+        error=project.error,
+        page_count=project.page_count,
+        created_at=project.created_at,
+        outline=project.outline or [],
+        chapters=[
+            ChapterOut(**_chapter_out(c)) for c in chapters
+        ],
+        images=[
+            ImageOut(
+                id=img.id or 0,
+                project_id=img.project_id,
+                chapter_id=img.chapter_id,
+                page_number=img.page_number,
+                bbox=img.bbox,
+                path=img.path,
+                url=_image_url(project_id, img.path),
+                caption=img.caption,
+            )
+            for img in images
+        ],
+        plan=plan_out,
+        sessions=[
+            ReadingSessionOut.model_validate(s) for s in reading_sessions
+        ],
+        gaps=[_gap_out(g, chapter_titles) for g in gaps],
+    )
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
+    project = _project_or_404(db, project_id)
+    media_dir = settings.media_root / str(project_id)
+    if media_dir.exists():
+        shutil.rmtree(media_dir, ignore_errors=True)
+    upload = settings.upload_dir / project.stored_filename
+    if upload.exists():
+        upload.unlink(missing_ok=True)
+    db.delete(project)
+    db.commit()
+
+
+@router.post("/{project_id}/plan", response_model=PlanOut)
+def generate_plan(
+    project_id: int,
+    payload: PlanRequest,
+    db: Session = Depends(get_db),
+) -> PlanOut:
+    """Generate a learning plan from the document outline (no chapter text sent)."""
+    project = _project_or_404(db, project_id)
+    if project.status != "ready":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Project is '{project.status}', not ready for planning yet",
+        )
+
+    chapters = crud.list_chapters(db, project_id)
+    if not chapters:
+        raise HTTPException(status_code=409, detail="Project has no parsed chapters")
+
+    try:
+        plan, plan_sessions = planner.generate_plan(
+            db,
+            project,
+            chapters,
+            chunk_size=payload.chunk_size,
+            pace=payload.pace,
+        )
+    except Exception as exc:
+        logger.exception("Plan generation failed")
+        raise HTTPException(status_code=502, detail=f"Plan generation failed: {exc}") from exc
+
+    return PlanOut(
+        id=plan.id or 0,
+        project_id=plan.project_id,
+        chunk_size=plan.chunk_size,
+        model=plan.model,
+        created_at=plan.created_at,
+        sessions=[
+            PlanSessionOut(
+                id=ps.id or 0,
+                order=ps.order,
+                title=ps.title,
+                chapter_indexes=ps.chapter_indexes,
+                chapter_ids=ps.chapter_ids,
+                page_start=ps.page_start,
+                page_end=ps.page_end,
+                estimated_minutes=ps.estimated_minutes,
+                objectives=ps.objectives,
+            )
+            for ps in plan_sessions
+        ],
+    )
+
+
+# --- Knowledge gaps -----------------------------------------------------
+@router.get("/{project_id}/gaps", response_model=list[KnowledgeGapOut])
+def list_gaps(project_id: int, db: Session = Depends(get_db)) -> list[KnowledgeGapOut]:
+    _project_or_404(db, project_id)
+    chapters = crud.list_chapters(db, project_id)
+    titles = {c.id: c.title for c in chapters if c.id is not None}
+    return [_gap_out(g, titles) for g in crud.list_gaps(db, project_id)]
+
+
+@router.post("/{project_id}/gaps", response_model=KnowledgeGapOut, status_code=201)
+def create_gap(
+    project_id: int,
+    payload: GapCreate,
+    db: Session = Depends(get_db),
+) -> KnowledgeGapOut:
+    _project_or_404(db, project_id)
+    gap = KnowledgeGap(
+        project_id=project_id,
+        chapter_id=payload.chapter_id,
+        session_id=payload.session_id,
+        text=payload.text.strip(),
+        detail=payload.detail,
+        source="manual",
+    )
+    db.add(gap)
+    db.commit()
+    db.refresh(gap)
+    titles = {c.id: c.title for c in crud.list_chapters(db, project_id) if c.id is not None}
+    return _gap_out(gap, titles)
+
+
+@router.patch("/{project_id}/gaps/{gap_id}", response_model=KnowledgeGapOut)
+def update_gap(
+    project_id: int,
+    gap_id: int,
+    payload: GapUpdate,
+    db: Session = Depends(get_db),
+) -> KnowledgeGapOut:
+    gap = db.get(KnowledgeGap, gap_id)
+    if gap is None or gap.project_id != project_id:
+        raise HTTPException(status_code=404, detail=f"Gap {gap_id} not found")
+    if payload.resolved is not None:
+        gap.resolved = payload.resolved
+    if payload.text is not None:
+        gap.text = payload.text.strip()
+    if payload.detail is not None:
+        gap.detail = payload.detail
+    db.add(gap)
+    db.commit()
+    db.refresh(gap)
+    titles = {c.id: c.title for c in crud.list_chapters(db, project_id) if c.id is not None}
+    return _gap_out(gap, titles)
+
+
+@router.delete("/{project_id}/gaps/{gap_id}", status_code=204)
+def delete_gap(project_id: int, gap_id: int, db: Session = Depends(get_db)) -> None:
+    gap = db.get(KnowledgeGap, gap_id)
+    if gap is None or gap.project_id != project_id:
+        raise HTTPException(status_code=404, detail=f"Gap {gap_id} not found")
+    db.delete(gap)
+    db.commit()

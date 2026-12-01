@@ -1,0 +1,143 @@
+"""Thin wrapper around the OpenAI-compatible chat completions API.
+
+Works with llama.cpp's server, OpenRouter, Ollama's compat endpoint, or any
+other OpenAI-compatible provider.  No provider-specific behaviour is baked in
+beyond the base URL and optional attribution headers.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from typing import Any
+
+from openai import OpenAI
+
+from app.core.config import settings
+
+_client: OpenAI | None = None
+
+
+def _build_client() -> OpenAI:
+    headers: dict[str, str] = {}
+    if settings.openrouter_site_url:
+        headers["HTTP-Referer"] = settings.openrouter_site_url
+    if settings.openrouter_site_name:
+        headers["X-Title"] = settings.openrouter_site_name
+
+    kwargs: dict[str, Any] = {
+        "base_url": settings.llm_base_url,
+        "timeout": settings.llm_timeout,
+    }
+    # Local servers usually need no key; OpenAI-compatible SDKs reject "".
+    if settings.llm_api_key:
+        kwargs["api_key"] = settings.llm_api_key
+    else:
+        kwargs["api_key"] = "not-needed"
+    if headers:
+        kwargs["default_headers"] = headers
+    return OpenAI(**kwargs)
+
+
+def get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        _client = _build_client()
+    return _client
+
+
+def reset_client() -> None:
+    """Drop the cached client (used after settings change / in tests)."""
+    global _client
+    _client = None
+
+
+def model_name() -> str:
+    return settings.llm_model or "unset"
+
+
+def chat_completion(
+    messages: list[dict[str, Any]],
+    stream: bool = False,
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    response_format: dict[str, Any] | None = None,
+) -> Any:
+    """Single chat completion call.  Returns the response object (or a stream)."""
+    if not settings.llm_model:
+        raise RuntimeError("LLM_MODEL is not configured")
+
+    kwargs: dict[str, Any] = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "stream": stream,
+        "temperature": settings.llm_temperature if temperature is None else temperature,
+        "max_tokens": settings.llm_max_tokens if max_tokens is None else max_tokens,
+    }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+
+    return get_client().chat.completions.create(**kwargs)
+
+
+def chat_completion_text(
+    messages: list[dict[str, Any]],
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> str:
+    """Non-streaming call returning the assistant message text."""
+    response = chat_completion(
+        messages, stream=False, temperature=temperature, max_tokens=max_tokens
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
+def stream_chat_completion(messages: list[dict[str, Any]]) -> Iterator[str]:
+    """Yield text deltas from a streaming chat completion."""
+    if not settings.llm_model:
+        raise RuntimeError("LLM_MODEL is not configured")
+
+    stream = get_client().chat.completions.create(
+        model=settings.llm_model,
+        messages=messages,
+        stream=True,
+        temperature=settings.llm_temperature,
+        max_tokens=settings.llm_max_tokens,
+    )
+    for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        if delta is not None and delta.content:
+            yield delta.content
+
+
+def extract_json_object(text: str) -> Any:
+    """Best-effort extraction of a JSON value from an LLM response.
+
+    Handles fenced code blocks and leading/trailing prose around the payload.
+    """
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.strip("`")
+        if candidate.lower().startswith("json"):
+            candidate = candidate[4:]
+        candidate = candidate.strip()
+
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        pass
+
+    # Fall back to the outermost {...} or [...] block.
+    for opening, closing in (("{", "}"), ("[", "]")):
+        start = candidate.find(opening)
+        end = candidate.rfind(closing)
+        if start != -1 and end > start:
+            try:
+                return json.loads(candidate[start : end + 1])
+            except json.JSONDecodeError:
+                continue
+    raise ValueError(f"Could not parse JSON from LLM response: {text[:400]!r}")
