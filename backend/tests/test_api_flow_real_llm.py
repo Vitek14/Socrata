@@ -23,10 +23,10 @@ def main() -> int:
     os.environ["DATABASE_URL"] = f"sqlite:///{workdir / 'test.db'}"
     os.environ["STORAGE_DIR"] = str(workdir / "storage")
     os.environ["LLM_BASE_URL"] = os.environ.get(
-        "TEST_LLM_BASE_URL", "http://127.0.0.1:11434/v1"
+        "TEST_LLM_BASE_URL", "http://127.0.0.1:8080/v1"
     )
-    os.environ["LLM_API_KEY"] = "ollama"
-    os.environ["LLM_MODEL"] = os.environ.get("TEST_LLM_MODEL", "qwen2.5:3b")
+    os.environ["LLM_API_KEY"] = os.environ.get("TEST_LLM_API_KEY", "")
+    os.environ["LLM_MODEL"] = os.environ.get("TEST_LLM_MODEL", "local-model")
     os.environ["LLM_TIMEOUT"] = "300"
     os.environ["SOCRATIC_MAX_TURNS"] = "3"
     os.environ["SOCRATIC_CONTEXT_CHARS"] = "4000"

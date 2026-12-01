@@ -1,0 +1,131 @@
+"""Unit tests for the Socratic marker protocol (no LLM needed)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.services.socratic import (  # noqa: E402
+    TurnResult,
+    _consume_marker,
+    _is_assessment,
+    _strip_markers,
+    detect_gaps_in_answer,
+)
+
+failures: list[str] = []
+
+
+def check(label: str, condition: bool, detail: str = "") -> None:
+    print(f"[{'PASS' if condition else 'FAIL'}] {label}{(' — ' + detail) if detail else ''}")
+    if not condition:
+        failures.append(label)
+
+
+def test_marker_variants() -> None:
+    result = TurnResult()
+    check(
+        "covered with list brackets",
+        _consume_marker("[[COVERED:[0,2]]]", result) and result.covered == [0, 2],
+        str(result.covered),
+    )
+
+    result = TurnResult()
+    check(
+        "covered empty list",
+        _consume_marker("[[COVERED:[]]]", result) and result.covered == [],
+        str(result.covered),
+    )
+
+    result = TurnResult()
+    check(
+        "covered plain",
+        _consume_marker("[[COVERED:0,2]]", result) and result.covered == [0, 2],
+        str(result.covered),
+    )
+
+    result = TurnResult()
+    check(
+        "status ask",
+        _consume_marker("[[STATUS:ask]]", result) and result.status == "ask",
+        result.status,
+    )
+
+    result = TurnResult()
+    check(
+        "status close",
+        _consume_marker("[[STATUS:close]]", result) and result.status == "close",
+        result.status,
+    )
+
+    result = TurnResult()
+    ok = _consume_marker('[[GAPS:["how scaling works", "why it is divided"]]]', result)
+    check(
+        "gaps list",
+        ok and result.gaps == ["how scaling works", "why it is divided"],
+        str(result.gaps),
+    )
+
+
+def test_strip_markers() -> None:
+    result = TurnResult()
+    text = _strip_markers("[[COVERED:[0]]] What is attention?", result)
+    check("marker stripped from text", "COVERED" not in text, text)
+    check("marker recorded while stripping", result.covered == [0], str(result.covered))
+
+    result = TurnResult()
+    text = _strip_markers("How does [[STATUS:ask]] that work?", result)
+    check("inline status stripped", "STATUS" not in text, text)
+    check("inline status recorded", result.status == "ask", result.status)
+
+    result = TurnResult()
+    text = _strip_markers("No markers here.", result)
+    check("plain text untouched", text == "No markers here.", text)
+
+
+def test_assessment_filter() -> None:
+    check(
+        "assessment rejected",
+        _is_assessment("student cannot explain the attention mechanism"),
+    )
+    check(
+        "objective rejected",
+        _is_assessment(
+            "Explain the encoder stack structure",
+            ["Explain the encoder stack structure"],
+        ),
+    )
+    check(
+        "objective with different case rejected",
+        _is_assessment(
+            "explain the encoder stack structure",
+            ["Explain the encoder stack structure."],
+        ),
+    )
+    check(
+        "real gap kept",
+        not _is_assessment("how the scaling factor is derived"),
+    )
+
+
+def test_answer_gap_detection() -> None:
+    gaps = detect_gaps_in_answer(
+        "I don't understand how the scaling factor is derived."
+    )
+    check("gap detected in answer", len(gaps) == 1, str(gaps))
+    gaps = detect_gaps_in_answer("I think it works by scaling the dot product.")
+    check("no false gap", gaps == [], str(gaps))
+
+
+if __name__ == "__main__":
+    test_marker_variants()
+    test_strip_markers()
+    test_assessment_filter()
+    test_answer_gap_detection()
+    print()
+    if failures:
+        print(f"{len(failures)} FAILURES: {failures}")
+        raise SystemExit(1)
+    print("All marker tests passed.")

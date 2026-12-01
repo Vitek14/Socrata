@@ -268,7 +268,12 @@ def _stream_dialogue(
                     yield _sse("error", {"detail": "Session disappeared"})
                     return
                 gaps = socratic.persist_turn(
-                    write_db, fresh, result, user_content=user_message, chapter=fresh_chapter
+                    write_db,
+                    fresh,
+                    result,
+                    user_content=user_message,
+                    chapter=fresh_chapter,
+                    objectives=state.objectives,
                 )
 
             covered = result.covered_objectives

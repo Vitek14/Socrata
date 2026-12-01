@@ -84,6 +84,22 @@ def chat_completion(
     return get_client().chat.completions.create(**kwargs)
 
 
+def _message_text(message: Any) -> str:
+    """Extract the assistant text from a completion message.
+
+    Reasoning models (Nemotron, DeepSeek-R1, ...) may return their answer in a
+    separate ``reasoning_content`` field and leave ``content`` empty, so the
+    reasoning is used as a fallback.
+    """
+    content = getattr(message, "content", None)
+    if content:
+        return content.strip()
+    reasoning = getattr(message, "reasoning_content", None)
+    if reasoning:
+        return reasoning.strip()
+    return ""
+
+
 def chat_completion_text(
     messages: list[dict[str, Any]],
     *,
@@ -94,11 +110,17 @@ def chat_completion_text(
     response = chat_completion(
         messages, stream=False, temperature=temperature, max_tokens=max_tokens
     )
-    return (response.choices[0].message.content or "").strip()
+    return _message_text(response.choices[0].message)
 
 
 def stream_chat_completion(messages: list[dict[str, Any]]) -> Iterator[str]:
-    """Yield text deltas from a streaming chat completion."""
+    """Yield text deltas from a streaming chat completion.
+
+    Reasoning models stream their chain of thought in ``reasoning_content``
+    and the actual answer in ``content``.  Only the answer is yielded; if the
+    model produced nothing but reasoning, the reasoning is yielded at the end
+    so the caller still gets something.
+    """
     stream = get_client().chat.completions.create(
         model=model_name(),
         messages=messages,
@@ -106,12 +128,26 @@ def stream_chat_completion(messages: list[dict[str, Any]]) -> Iterator[str]:
         temperature=settings.llm_temperature,
         max_tokens=settings.llm_max_tokens,
     )
+
+    reasoning: list[str] = []
+    produced_answer = False
     for chunk in stream:
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta
-        if delta is not None and delta.content:
-            yield delta.content
+        if delta is None:
+            continue
+        content = getattr(delta, "content", None)
+        if content:
+            produced_answer = True
+            yield content
+            continue
+        thought = getattr(delta, "reasoning_content", None)
+        if thought:
+            reasoning.append(thought)
+
+    if not produced_answer and reasoning:
+        yield "".join(reasoning)
 
 
 def extract_json_object(text: str) -> Any:

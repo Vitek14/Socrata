@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     llm_timeout: float = 300.0
-    llm_max_tokens: int = 1200
+    llm_max_tokens: int = 2000
     llm_temperature: float = 0.7
 
     # Optional OpenRouter attribution headers

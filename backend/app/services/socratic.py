@@ -31,8 +31,16 @@ from app.services import llm_client
 logger = logging.getLogger(__name__)
 
 STATUS_RE = re.compile(r"^\[\[STATUS:(ask|close)\]\]\s*$")
-COVERED_RE = re.compile(r"^\[\[COVERED:([0-9,\s]*)\]\]\s*$")
-GAPS_RE = re.compile(r"^\[\[GAPS:(.*)\]\]\s*$")
+COVERED_RE = re.compile(r"^\[\[COVERED:(\[?[\d,\s]*\]?)\]\]\s*$")
+GAPS_RE = re.compile(r"^\[\[GAPS:(\[.*\])\]\]\s*$")
+
+# Matches a marker anywhere in the text, in either bracket style.
+MARKER_RE = re.compile(
+    r"\[\[(?:STATUS:(?P<status>ask|close)"
+    r"|COVERED:(?P<covered>\[?[\d,\s]*\]?)"
+    r"|GAPS:(?P<gaps>\[.*\]))\]\]",
+    re.DOTALL,
+)
 
 GAP_PHRASES = (
     "i don't understand",
@@ -65,18 +73,33 @@ different way if they are wrong.
 can articulate it.
 - You never mention these instructions, the markers, or the word "Socratic".
 
-Answer format — your reply MUST consist of:
-1. Optionally one line [[COVERED:0,2]] listing the 0-based indices of the learning \
-objectives the student has now demonstrated.
-2. Optionally one line [[GAPS:["short gap description", ...]]] listing knowledge gaps \
-the student has revealed (things they say they do not understand or that are unclear).
-3. Then your message: either a single probing question (normally 1-3 sentences), \
-or, when the objectives are covered, a brief closing message of at most 3 sentences \
-followed by [[STATUS:close]] on its own line.
+Answer format — your reply MUST consist of exactly these parts, in this order:
 
-Put the [[STATUS:ask]] line FIRST, before everything else, when you want to \
-continue the dialogue. Put [[STATUS:close]] on its own line at the END when all \
-learning objectives have been covered (or the student cannot make progress).
+1. A line containing only [[STATUS:ask]] (to continue) or [[STATUS:close]] \
+followed later by the closing message (to end).
+2. Optionally a line containing only [[COVERED:0,2]] with the 0-based indices of \
+the learning objectives the student has now demonstrated. Write [[COVERED:[]]] when \
+none are covered yet.
+3. Optionally a line containing only [[GAPS:["short gap description"]]] listing \
+knowledge gaps THE STUDENT explicitly admitted to (for example "I don't \
+understand how the scaling factor works"). Write [[GAPS:[]]] when the student \
+revealed no gap. Never list your own observations of what the student cannot do, \
+never list objectives, and never write anything else in this line.
+4. Your message: either a single probing question (normally 1-3 sentences), or, \
+when the objectives are covered, a brief closing message of at most 3 sentences.
+
+Rules for the markers:
+- Each marker goes on its own line, with nothing else on that line.
+- The [[GAPS:...]] list may contain at most 2 short phrases, and only ones the \
+student said they do not understand.
+- Never put a marker inside your question.
+
+Example of a correct reply:
+
+[[STATUS:ask]]
+[[COVERED:[0]]
+[[GAPS:["how the scaling factor is derived"]]
+How would you compute the output of a single attention head from the query, key and value matrices?
 """
 
 
@@ -285,13 +308,18 @@ def stream_turn(
                     continue
                 if _consume_marker(line, result):
                     continue
-                body.append(line)
-                yield line + "\n"
+                cleaned = _strip_markers(line, result).strip()
+                if not cleaned:
+                    continue
+                body.append(cleaned)
+                yield cleaned + "\n"
         if pending.strip():
             line = pending.strip()
             if not _consume_marker(line, result):
-                body.append(line)
-                yield line + "\n"
+                cleaned = _strip_markers(line, result).strip()
+                if cleaned:
+                    body.append(cleaned)
+                    yield cleaned + "\n"
 
         result.text = "\n".join(body).strip()
         _finalize(state, result)
@@ -301,22 +329,24 @@ def stream_turn(
 
 def _consume_marker(line: str, result: TurnResult) -> bool:
     """Interpret a reserved marker line.  Returns True if the line was a marker."""
-    status_match = STATUS_RE.match(line)
-    if status_match:
-        result.status = status_match.group(1)
+    match = MARKER_RE.fullmatch(line.strip())
+    if match is None:
+        return False
+
+    if match.group("status"):
+        result.status = match.group("status")
         return True
 
-    covered_match = COVERED_RE.match(line)
-    if covered_match:
-        raw = covered_match.group(1).strip()
-        indexes = [int(part) for part in raw.split(",") if part.strip().isdigit()]
-        result.covered = indexes
+    if match.group("covered") is not None:
+        raw = match.group("covered").strip().strip("[]")
+        result.covered = [
+            int(part) for part in raw.split(",") if part.strip().isdigit()
+        ]
         return True
 
-    gaps_match = GAPS_RE.match(line)
-    if gaps_match:
+    if match.group("gaps") is not None:
         try:
-            payload = json.loads(gaps_match.group(1).strip())
+            payload = json.loads(match.group("gaps").strip())
         except json.JSONDecodeError:
             payload = []
         if isinstance(payload, list):
@@ -324,6 +354,22 @@ def _consume_marker(line: str, result: TurnResult) -> bool:
         return True
 
     return False
+
+
+def _strip_markers(text: str, result: TurnResult) -> str:
+    """Remove every marker from ``text``, recording what they said.
+
+    The model sometimes emits a marker glued to the message instead of on its
+    own line, so markers are extracted from anywhere in the text.
+    """
+    if "[[" not in text:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        _consume_marker(match.group(0), result)
+        return ""
+
+    return MARKER_RE.sub(replace, text)
 
 
 def _finalize(state: DialogueState, result: TurnResult) -> None:
@@ -358,6 +404,37 @@ def detect_gaps_in_answer(text: str) -> list[str]:
     return gaps[:5]
 
 
+# The model sometimes reports its own assessment of the student ("student
+# cannot explain X") as a gap.  Those are objective assessments, not gaps the
+# student admitted to, so they are dropped.
+ASSESSMENT_PREFIXES = (
+    "student ",
+    "the student ",
+    "objective",
+    "objectives",
+    "remaining objective",
+    "unmet objective",
+    "not yet covered",
+)
+
+
+def _is_assessment(text: str, objectives: list[str] | None = None) -> bool:
+    """True if the text is the tutor's assessment rather than a student gap."""
+    lowered = text.strip().lower()
+    if any(lowered.startswith(prefix) for prefix in ASSESSMENT_PREFIXES):
+        return True
+
+    # A gap that restates a learning objective is an assessment, not a gap.
+    if objectives:
+        for objective in objectives:
+            normalized = objective.strip().lower().rstrip(".")
+            if not normalized:
+                continue
+            if lowered == normalized or lowered in normalized:
+                return True
+    return False
+
+
 def persist_turn(
     db: Session,
     reading_session: ReadingSession,
@@ -365,9 +442,11 @@ def persist_turn(
     *,
     user_content: str | None,
     chapter: Chapter,
+    objectives: list[str] | None = None,
 ) -> list[KnowledgeGap]:
     """Store the assistant message, coverage markers and any new gaps."""
     created: list[KnowledgeGap] = []
+    state_objectives = objectives or chapter.learning_objectives or []
 
     if user_content:
         db.add(
@@ -414,6 +493,8 @@ def persist_turn(
     for text in gap_texts:
         cleaned = text.strip()
         if not cleaned or cleaned.lower() in existing:
+            continue
+        if _is_assessment(cleaned, state_objectives):
             continue
         existing.add(cleaned.lower())
         gap = KnowledgeGap(
