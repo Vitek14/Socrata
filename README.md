@@ -28,8 +28,24 @@ docker compose up --build
 Then open **http://localhost:3000** (the API is on http://localhost:8000, docs at
 http://localhost:8000/docs).
 
+> Windows reserves the TCP range 2970–3069, which includes port 3000. If the
+> frontend will not start, set another host port in `.env`:
+> `FRONTEND_PORT=5173`.
+
 `.env.example` defaults point the backend at a llama.cpp server running on the
 host at `http://host.docker.internal:8080/v1`, with `LLM_MODEL=qwen2.5:7b`.
+
+### Check the stack
+
+```bash
+docker compose ps
+curl http://localhost:8000/api/health
+curl http://localhost:8000/api/llm/config   # what the backend is using
+curl http://localhost:8000/api/llm/ping    # one-token round trip
+```
+
+`/api/llm/ping` is the fastest way to confirm the container can reach your
+provider — it fails with a readable message if it cannot.
 
 ### Pointing at OpenRouter instead
 
@@ -228,6 +244,20 @@ socrata/
 
 ---
 
+## Tests
+
+```bash
+cd backend
+.venv/Scripts/python.exe tests/test_app_boot.py          # app boots, all routes exist
+.venv/Scripts/python.exe tests/test_socratic_markers.py  # marker protocol, no LLM needed
+.venv/Scripts/python.exe tests/test_api_flow.py           # full flow against a stub LLM
+.venv/Scripts/python.exe tests/test_api_flow_real_llm.py # full flow against a real LLM
+```
+
+See `backend/tests/README.md` for details.
+
+---
+
 ## Known limitations (MVP)
 
 * **Context window.** The Socratic step sends the chapter text truncated to
@@ -245,6 +275,10 @@ socrata/
 * **No Tauri.** The frontend is a pure SPA talking to the backend over
   HTTP/SSE, so it can be wrapped in a Tauri webview later without backend
   changes.
+* **Reasoning models.** Models such as Nemotron or DeepSeek-R1 emit a chain of
+  thought in a separate `reasoning_content` field. The client keeps that
+  separate from the answer, so the tutor's reasoning never reaches the
+  student.
 
 ## Environment variables
 
@@ -259,4 +293,5 @@ socrata/
 | `SOCRATIC_MAX_TURNS` | `6` | Maximum questions per dialogue |
 | `SOCRATIC_CONTEXT_CHARS` | `12000` | Chapter text budget for the dialogue |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
+| `FRONTEND_PORT` | `3000` | Host port for the frontend (Nginx) |
 | `DEBUG` | `false` | Verbose logging |
