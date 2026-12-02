@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlmodel import Session
@@ -102,6 +103,10 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
                         ],
                         embedding_model=embedding_model,
                     )
+                    project.indexed_chunks = chunk_total
+                    project.indexed_at = datetime.now(UTC)
+                    db.add(project)
+                    db.commit()
                     logger.info(
                         "Project %s indexed: %s chunks", project_id, chunk_total
                     )

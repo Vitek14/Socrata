@@ -25,7 +25,12 @@ engine: Engine = create_engine(
 
 
 def create_db_and_tables() -> None:
+    """Create missing tables and add any columns added since the last release."""
     SQLModel.metadata.create_all(engine)
+
+    from app.core.migrations import apply_migrations
+
+    apply_migrations(engine)
 
 
 def get_db() -> Iterator[Session]:

@@ -330,12 +330,10 @@ def _stream_dialogue(
         finally:
             # Release the GPU when the local model has been idle for a while.
             try:
-                from app.core.db import Session as SQLModelSession
-                from app.core.db import engine as db_engine
                 from app.services import model_manager
                 from app.services import settings as settings_service
 
-                with SQLModelSession(db_engine) as check_db:
+                with SQLModelSession(engine) as check_db:
                     row = settings_service.get_settings_row(check_db)
                     if row.auto_unload:
                         model_manager.maybe_unload(

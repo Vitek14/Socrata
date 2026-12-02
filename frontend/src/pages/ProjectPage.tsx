@@ -47,6 +47,13 @@ export function ProjectPage() {
     },
   });
 
+  const reindex = useMutation({
+    mutationFn: () => api.reindexProject(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["project", id] });
+    },
+  });
+
   if (project.isLoading) {
     return (
       <Layout title="Project">
@@ -77,12 +84,26 @@ export function ProjectPage() {
           <span>{data.chapters.length} chapters</span>
           <span>·</span>
           <span>{data.images.length} images</span>
+          <span>·</span>
+          <span>
+            {data.indexed_chunks > 0
+              ? `${data.indexed_chunks} passages indexed`
+              : "not indexed"}
+          </span>
         </span>
       }
       actions={
         <>
           <Button variant="outline" onClick={() => navigate(`/projects/${id}/gaps`)}>
             Gaps ({data.gaps.length})
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => reindex.mutate()}
+            disabled={reindex.isPending || data.status !== "ready"}
+            title="Rebuild the vector index"
+          >
+            {reindex.isPending ? "Reindexing…" : "Reindex"}
           </Button>
           {data.sessions[0] ? (
             <Button onClick={() => navigate(`/projects/${id}/read/${data.sessions[0].id}`)}>

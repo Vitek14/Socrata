@@ -24,6 +24,8 @@ class ProjectBrief(ORMModel):
     status: str
     error: str | None = None
     page_count: int
+    indexed_chunks: int = 0
+    indexed_at: dt.datetime | None = None
     created_at: dt.datetime
 
 

@@ -7,6 +7,8 @@ export interface ProjectBrief {
   status: "parsing" | "ready" | "failed";
   error: string | null;
   page_count: number;
+  indexed_chunks: number;
+  indexed_at: string | null;
   created_at: string;
 }
 

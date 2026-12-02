@@ -30,6 +30,9 @@ class Project(TimestampMixin, table=True):
     status: str = Field(default="parsing", index=True)
     error: str | None = Field(default=None)
     page_count: int = Field(default=0)
+    # Vector index state: how many passages are indexed, and when.
+    indexed_chunks: int = Field(default=0)
+    indexed_at: dt.datetime | None = Field(default=None)
     # Full parsed document structure (sections, headings, per-page text).
     parsed_content: dict[str, Any] = Field(default_factory=dict, sa_column=_json_column())
     # Table of contents / headings extracted by the parser.
