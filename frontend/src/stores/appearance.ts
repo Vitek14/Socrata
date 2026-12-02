@@ -59,6 +59,9 @@ export type InkColorId = (typeof INK_COLORS)[number]["id"];
 
 export type FontSize = "small" | "medium" | "large" | "xlarge";
 
+/** Font sizes from smallest to largest, for stepping through them. */
+export const FONT_SIZE_ORDER: FontSize[] = ["small", "medium", "large", "xlarge"];
+
 const FONT_SIZES: Record<FontSize, string> = {
   small: "0.9rem",
   medium: "1rem",

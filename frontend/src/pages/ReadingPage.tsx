@@ -7,9 +7,6 @@ import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useShortcuts } from "@/hooks/useShortcuts";
-import { useAppearanceStore, type FontSize } from "@/stores/appearance";
-
-const SIZE_ORDER: FontSize[] = ["small", "medium", "large", "xlarge"];
 
 export function ReadingPage() {
   const { projectId, sessionId } = useParams();
@@ -52,9 +49,6 @@ export function ReadingPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zen]);
 
-  const fontSize = useAppearanceStore((state) => state.fontSize);
-  const setFontSize = useAppearanceStore((state) => state.setFontSize);
-
   useShortcuts(
     useMemo(
       () => [
@@ -63,32 +57,8 @@ export function ReadingPage() {
           description: "Toggle zen mode",
           action: () => setZen((value) => !value),
         },
-        {
-          keys: "+",
-          description: "Increase the font size",
-          action: () => {
-            const index = SIZE_ORDER.indexOf(fontSize);
-            if (index < SIZE_ORDER.length - 1) setFontSize(SIZE_ORDER[index + 1]);
-          },
-        },
-        {
-          keys: "=",
-          description: "Increase the font size",
-          action: () => {
-            const index = SIZE_ORDER.indexOf(fontSize);
-            if (index < SIZE_ORDER.length - 1) setFontSize(SIZE_ORDER[index + 1]);
-          },
-        },
-        {
-          keys: "-",
-          description: "Decrease the font size",
-          action: () => {
-            const index = SIZE_ORDER.indexOf(fontSize);
-            if (index > 0) setFontSize(SIZE_ORDER[index - 1]);
-          },
-        },
       ],
-      [fontSize, setFontSize],
+      [],
     ),
   );
 

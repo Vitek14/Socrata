@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useShortcuts } from "@/hooks/useShortcuts";
-import { useAppearanceStore } from "@/stores/appearance";
 
 export function LibraryPage() {
   const queryClient = useQueryClient();
@@ -45,9 +44,6 @@ export function LibraryPage() {
     },
   });
 
-  const setTheme = useAppearanceStore((state) => state.setTheme);
-  const theme = useAppearanceStore((state) => state.theme);
-
   useShortcuts(
     useMemo(
       () => [
@@ -61,13 +57,8 @@ export function LibraryPage() {
             fileInput.current?.blur();
           },
         },
-        {
-          keys: "t",
-          description: "Toggle dark mode",
-          action: () => setTheme(theme === "dark" ? "light" : "dark"),
-        },
       ],
-      [setTheme, theme],
+      [],
     ),
   );
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { FONT_SIZE_ORDER, useAppearanceStore } from "@/stores/appearance";
 
 export interface Shortcut {
   keys: string;
@@ -63,6 +64,10 @@ export function useShortcuts(shortcuts: Shortcut[], enabled = true): void {
 /** The global navigation shortcuts, available on every screen. */
 export function useGlobalShortcuts(): void {
   const navigate = useNavigate();
+  const theme = useAppearanceStore((state) => state.theme);
+  const setTheme = useAppearanceStore((state) => state.setTheme);
+  const fontSize = useAppearanceStore((state) => state.fontSize);
+  const setFontSize = useAppearanceStore((state) => state.setFontSize);
 
   const shortcuts = useMemo<Shortcut[]>(
     () => [
@@ -77,6 +82,11 @@ export function useGlobalShortcuts(): void {
         action: () => navigate("/settings"),
       },
       {
+        keys: "t",
+        description: "Toggle dark mode",
+        action: () => setTheme(theme === "dark" ? "light" : "dark"),
+      },
+      {
         keys: "?",
         description: "Show the keyboard shortcuts",
         action: () => {
@@ -88,8 +98,36 @@ export function useGlobalShortcuts(): void {
           document.body.appendChild(createShortcutPanel());
         },
       },
+      {
+        keys: "+",
+        description: "Increase the reading font size",
+        action: () => {
+          const index = FONT_SIZE_ORDER.indexOf(fontSize);
+          if (index < FONT_SIZE_ORDER.length - 1) {
+            setFontSize(FONT_SIZE_ORDER[index + 1]);
+          }
+        },
+      },
+      {
+        keys: "=",
+        description: "Increase the reading font size",
+        action: () => {
+          const index = FONT_SIZE_ORDER.indexOf(fontSize);
+          if (index < FONT_SIZE_ORDER.length - 1) {
+            setFontSize(FONT_SIZE_ORDER[index + 1]);
+          }
+        },
+      },
+      {
+        keys: "-",
+        description: "Decrease the reading font size",
+        action: () => {
+          const index = FONT_SIZE_ORDER.indexOf(fontSize);
+          if (index > 0) setFontSize(FONT_SIZE_ORDER[index - 1]);
+        },
+      },
     ],
-    [navigate],
+    [fontSize, navigate, setFontSize, setTheme, theme],
   );
 
   useShortcuts(shortcuts);
