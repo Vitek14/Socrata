@@ -206,6 +206,7 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 | `POST` | `/api/sessions/project/{project_id}` | Start a reading session for a plan item |
 | `GET` | `/api/sessions/{session_id}` | Session with its chapter |
 | `GET` | `/api/sessions/{session_id}/messages` | Dialogue transcript |
+| `GET` | `/api/sessions/{session_id}/context` | Passages the tutor was given on the last turn |
 | `POST` | `/api/sessions/{session_id}/socratic/start` | Open the dialogue — **SSE** stream |
 | `POST` | `/api/sessions/{session_id}/socratic/reply` | Send an answer — **SSE** stream |
 | `POST` | `/api/sessions/{session_id}/complete` | Close a session without a dialogue |
@@ -260,6 +261,30 @@ ollama pull qwen2.5:7b
 Cloud models are used by their provider id (e.g. `anthropic/claude-sonnet-4.5` on
 OpenRouter) — nothing to download.
 
+**Local models** (llama.cpp / GGUF):
+
+| Model | Size | Context | Notes |
+| --- | --- | --- | --- |
+| Qwen2.5 7B Instruct | ~4.7 GB | 32k | Strong all-rounder — recommended |
+| Qwen2.5 3B Instruct | ~2.0 GB | 32k | Fastest; weaker at the marker protocol |
+| Qwen2.5 14B Instruct | ~9 GB | 32k | Noticeably better reasoning |
+| Llama 3.1 8B Instruct | ~4.9 GB | 128k | Long context, permissive licence |
+| Mistral 7B Instruct v0.3 | ~4.4 GB | 32k | Solid general quality |
+| Gemma 3 4B Instruct | ~2.5 GB | 32k | Good quality per gigabyte |
+| Nomic Embed Text v1.5 | ~0.3 GB | 8k | Embedding model for the vector index |
+
+**Cloud models** (OpenRouter — set `OPENROUTER_API_KEY` or paste the key into
+the settings screen):
+
+| Model | Context | Notes |
+| --- | --- | --- |
+| `openrouter/auto` | varies | Lets OpenRouter pick the price/quality sweet spot |
+| `anthropic/claude-sonnet-4.5` | 200k | Excellent at following structured output |
+| `meta-llama/llama-3.3-70b-instruct` | 128k | Strong general model |
+| `qwen/qwen-2.5-72b-instruct` | 32k | Strong open model in the cloud |
+| `google/gemini-2.0-flash-001` | 1M | Very long context, very fast, cheap |
+| `openai/gpt-4o-mini` | 128k | Cheap and fast, good enough |
+
 ### Freeing the GPU
 
 `llama.cpp` keeps its weights resident for the lifetime of the process. Two ways
@@ -305,18 +330,19 @@ socrata/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI entrypoint, CORS, static media mount
-│   │   ├── api/routes/          # projects.py, sessions.py
-│   │   ├── core/                # config.py, db.py
-│   │   ├── models/entities.py   # SQLModel tables
+│   │   ├── api/routes/          # projects.py, sessions.py, settings.py, llm.py
+│   │   ├── core/                # config.py, db.py, migrations.py
+│   │   ├── models/              # SQLModel tables (entities.py, settings.py)
 │   │   ├── schemas/             # Pydantic request/response models
-│   │   ├── services/            # parser, planner, socratic, llm_client, ingest
+│   │   ├── services/            # parser, planner, socratic, llm_client,
+│   │   │                       # ingest, vectorstore, settings, model_*
 │   │   └── crud/                # DB queries
 │   ├── alembic/                 # optional migrations
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/               # Library, Project, Reading, Socratic, Gaps
+│   │   ├── pages/               # Library, Project, Reading, Socratic, Gaps, Settings
 │   │   ├── components/          # Layout + shadcn/ui primitives
 │   │   ├── api/                 # typed client + SSE helper
 │   │   └── stores/              # Zustand stores
@@ -336,6 +362,8 @@ socrata/
 cd backend
 .venv/Scripts/python.exe tests/test_app_boot.py          # app boots, all routes exist
 .venv/Scripts/python.exe tests/test_socratic_markers.py  # marker protocol, no LLM needed
+.venv/Scripts/python.exe tests/test_vectorstore.py        # chunking + retrieval, no LLM needed
+.venv/Scripts/python.exe tests/test_sse_flow.py          # SSE stream + retrieval + auto-unload
 .venv/Scripts/python.exe tests/test_api_flow.py           # full flow against a stub LLM
 .venv/Scripts/python.exe tests/test_api_flow_real_llm.py # full flow against a real LLM
 ```
