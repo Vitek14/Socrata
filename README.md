@@ -139,6 +139,51 @@ panel, a single centred column. Press *Zen mode* in the reading view, and
 
 ---
 
+## Appearance
+
+Everything in the **Appearance** panel of the settings screen (`/settings`)
+applies instantly and is remembered in the browser.
+
+| Setting | Options |
+| --- | --- |
+| **Theme** | Light, Dark, or System (follows the OS) |
+| **Reading font** | Sans serif, Serif, Monospace, Humanist, Scholar |
+| **Font colour** | Default, Warm, Sepia, Olive, Green, Blue, Violet |
+| **Font size** | S, M, L, XL |
+
+The font and colour apply to the **reading surface** — the chapter text — not
+to the interface, so the app stays out of the way of the material. Every font
+is a stack of fonts already on the machine, so nothing is downloaded.
+
+The header has a sun/moon button to flip between light and dark.
+
+---
+
+## Keyboard shortcuts
+
+Press <kbd>?</kbd> anywhere to open the shortcut reference.
+
+| Key | Action |
+| --- | --- |
+| <kbd>G</kbd> | Go to the library |
+| <kbd>S</kbd> | Go to settings |
+| <kbd>?</kbd> | Show the shortcut reference |
+| <kbd>N</kbd> | Focus the file picker (new project) |
+| <kbd>P</kbd> | Generate the learning plan |
+| <kbd>R</kbd> | Start reading / continue |
+| <kbd>F</kbd> | Open the Socratic dialogue |
+| <kbd>G</kbd> <kbd>G</kbd> | Open the gaps space |
+| <kbd>Z</kbd> | Toggle zen mode |
+| <kbd>T</kbd> | Toggle dark mode |
+| <kbd>+</kbd> / <kbd>-</kbd> | Increase / decrease the reading font size |
+| <kbd>Esc</kbd> | Leave zen mode / close the shortcut panel |
+
+Shortcuts are ignored while you are typing in a field, and while
+<kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Cmd</kbd> is held — so browser and OS
+shortcuts keep working.
+
+---
+
 ## Running without Docker
 
 ### Backend
@@ -343,9 +388,10 @@ socrata/
 ├── frontend/
 │   ├── src/
 │   │   ├── pages/               # Library, Project, Reading, Socratic, Gaps, Settings
-│   │   ├── components/          # Layout + shadcn/ui primitives
+│   │   ├── components/          # Layout, Markdown, AppearanceControls, shadcn/ui
+│   │   ├── hooks/               # useShortcuts
+│   │   ├── stores/              # Zustand stores (appearance, ui)
 │   │   ├── api/                 # typed client + SSE helper
-│   │   └── stores/              # Zustand stores
 │   ├── package.json
 │   ├── vite.config.ts
 │   └── Dockerfile
