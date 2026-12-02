@@ -25,6 +25,7 @@ from typing import Any
 from sqlmodel import Session
 
 from app.core.config import settings
+from app.core.db import engine
 from app.models import Chapter, KnowledgeGap, ReadingSession, SocraticMessage
 from app.services import llm_client
 
@@ -115,6 +116,8 @@ class TurnResult:
     covered: list[int] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
     covered_objectives: list[str] = field(default_factory=list)
+    # Passages retrieved from the vector index for this turn.
+    retrieved: list[dict[str, Any]] = field(default_factory=list)
     done: bool = False
     summary: str = ""
 
@@ -261,23 +264,123 @@ def context_text(chapter: Chapter, session_text: str = "") -> str:
     )
 
 
-def system_message(state: DialogueState, chapter: Chapter) -> str:
+def retrieved_context(
+    project_id: int,
+    query: str,
+    chapter_ids: list[int] | None = None,
+    top_k: int | None = None,
+) -> list[Any]:
+    """Passages from the vector index most relevant to the student's answer.
+
+    Returns an empty list when the index is unavailable, in which case the
+    caller falls back to the truncated chapter text.
+    """
+    from app.services import settings as settings_service
+    from app.services import vectorstore
+
+    try:
+        with Session(engine) as db:
+            row = settings_service.get_settings_row(db)
+            if not row.vector_search_enabled:
+                return []
+            limit = top_k or row.retrieval_top_k
+    except Exception:
+        logger.warning("Could not read retrieval settings", exc_info=True)
+        return []
+
+    if not query.strip():
+        return []
+
+    try:
+        return vectorstore.query(
+            settings.storage_dir,
+            project_id,
+            query,
+            top_k=limit,
+            chapter_ids=chapter_ids,
+        )
+    except Exception:
+        logger.warning("Vector retrieval failed", exc_info=True)
+        return []
+
+
+def build_context(
+    state: DialogueState,
+    chapter: Chapter,
+    session_text: str = "",
+    student_message: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Build the material the tutor may draw on.
+
+    When the vector index is available the passages relevant to what the
+    student just said are retrieved, so long chapters are no longer cut off.
+    Otherwise the chapter text is truncated as before.
+
+    Returns (context_text, retrieved_passages).
+    """
+    chapter_ids = [state.chapter_id] if state.chapter_id else None
+    passages: list[Any] = []
+
+    if student_message:
+        passages = retrieved_context(
+            state.project_id,
+            student_message,
+            chapter_ids=chapter_ids,
+        )
+
+    if passages:
+        blocks: list[str] = []
+        for passage in passages:
+            heading = passage.chapter_title or "Chapter"
+            location = (
+                f" (pages {passage.page_start}-{passage.page_end})"
+                if passage.page_start
+                else ""
+            )
+            blocks.append(f"### {heading}{location}\n{passage.text}")
+        context = "\n\n".join(blocks)
+        return context, [p.as_dict() for p in passages]
+
+    return context_text(chapter, session_text), []
+
+
+def system_message(
+    state: DialogueState,
+    chapter: Chapter,
+    student_message: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Build the system prompt and the passages retrieved for this turn."""
     objectives_block = "\n".join(
         f"{index}. {objective}" for index, objective in enumerate(state.objectives)
     )
     covered_block = ", ".join(str(i) for i in state.covered) or "none"
-    return (
+
+    context, passages = build_context(
+        state, chapter, state.session_text, student_message
+    )
+    if passages:
+        source_note = (
+            "Relevant passages retrieved from the document (reference for you "
+            "only — never quote them verbatim):"
+        )
+    else:
+        source_note = (
+            "Chapter content (reference for you only — never quote it verbatim):"
+        )
+
+    prompt = (
         f"{SYSTEM_PROMPT}\n\n"
         f"Learning objectives for this chapter:\n{objectives_block}\n\n"
         f"Objectives already demonstrated by the student: {covered_block}\n"
         f"Chapter title: {chapter.title}\n"
         f"Chapter pages: {chapter.start_page}-{chapter.end_page}\n\n"
-        f"Chapter content (reference for you only — never quote it verbatim):\n"
-        f"---\n{context_text(chapter, state.session_text)}\n---\n"
+        f"{source_note}\n"
+        f"---\n{context}\n---\n"
         f"Maximum remaining questions before you must close: "
         f"{max(0, state.max_turns - state.turn)}.\n"
         "Start with the first probing question now."
     )
+    return prompt, passages
 
 
 def stream_turn(
@@ -290,14 +393,15 @@ def stream_turn(
     Returns (token_iterator, result_holder).  The result holder is filled in
     once the stream finishes.
     """
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_message(state, chapter)}
-    ]
+    prompt, passages = system_message(state, chapter, user_message)
+    messages: list[dict[str, Any]] = [{"role": "system", "content": prompt}]
     messages.extend(state.history[-12:])
     if user_message:
         messages.append({"role": "user", "content": user_message})
 
-    result = TurnResult(covered=[], gaps=[], covered_objectives=[])
+    result = TurnResult(
+        covered=[], gaps=[], covered_objectives=[], retrieved=passages
+    )
 
     def generator():
         body: list[str] = []

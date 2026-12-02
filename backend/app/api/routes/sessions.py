@@ -316,6 +316,7 @@ def _stream_dialogue(
                     "covered": result.covered,
                     "covered_objectives": covered,
                     "gaps": [g.text for g in gaps],
+                    "retrieved": result.retrieved,
                     "remaining_objectives": [
                         o for i, o in enumerate(state.objectives) if i not in state.covered
                     ],
@@ -326,6 +327,25 @@ def _stream_dialogue(
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("Dialogue streaming failed")
             yield _sse("error", {"detail": str(exc)})
+        finally:
+            # Release the GPU when the local model has been idle for a while.
+            try:
+                from app.core.db import Session as SQLModelSession
+                from app.core.db import engine as db_engine
+                from app.services import model_manager
+                from app.services import settings as settings_service
+
+                with SQLModelSession(db_engine) as check_db:
+                    row = settings_service.get_settings_row(check_db)
+                    if row.auto_unload:
+                        model_manager.maybe_unload(
+                            row.base_url,
+                            row.provider,
+                            row.auto_unload,
+                            row.unload_after_seconds,
+                        )
+            except Exception:
+                logger.debug("Auto-unload check failed", exc_info=True)
 
     return StreamingResponse(
         generator(),

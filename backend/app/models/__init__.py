@@ -8,8 +8,10 @@ from app.models.entities import (
     ReadingSession,
     SocraticMessage,
 )
+from app.models.settings import AppSettings
 
 __all__ = [
+    "AppSettings",
     "Chapter",
     "ImageAsset",
     "KnowledgeGap",

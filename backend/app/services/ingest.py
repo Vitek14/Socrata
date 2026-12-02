@@ -73,6 +73,43 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             project.error = None
             db.add(project)
             db.commit()
+
+            # Build the vector index so the dialogue can retrieve passages
+            # instead of sending a truncated chapter.
+            try:
+                from app.services import settings as settings_service
+                from app.services import vectorstore
+
+                with Session(engine) as settings_db:
+                    row = settings_service.get_settings_row(settings_db)
+                    enabled = row.vector_search_enabled
+                    embedding_model = row.embedding_model
+
+                if enabled:
+                    chunk_total = vectorstore.index_project(
+                        settings.storage_dir,
+                        project_id,
+                        [
+                            {
+                                "id": chapter.id,
+                                "index": chapter.index,
+                                "title": chapter.title,
+                                "start_page": chapter.start_page,
+                                "end_page": chapter.end_page,
+                                "text": chapter.text,
+                            }
+                            for chapter in stored_chapters
+                        ],
+                        embedding_model=embedding_model,
+                    )
+                    logger.info(
+                        "Project %s indexed: %s chunks", project_id, chunk_total
+                    )
+            except Exception:
+                logger.warning(
+                    "Vector indexing failed for project %s", project_id, exc_info=True
+                )
+
             logger.info(
                 "Project %s parsed with %s: %s pages, %s chapters, %s images",
                 project_id,

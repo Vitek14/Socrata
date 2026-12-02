@@ -3,11 +3,15 @@
 Works with llama.cpp's server, OpenRouter, Ollama's compat endpoint, or any
 other OpenAI-compatible provider.  No provider-specific behaviour is baked in
 beyond the base URL and optional attribution headers.
+
+The provider configuration comes from the runtime settings (which the settings
+screen writes), falling back to the environment variables.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from typing import Any
 
@@ -15,23 +19,50 @@ from openai import OpenAI
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 _client: OpenAI | None = None
 
 
+def current_config() -> Any:
+    """The active LLM configuration (settings row, else environment)."""
+    from app.core.db import Session as SQLModelSession
+    from app.core.db import engine
+    from app.services.settings import effective_config
+
+    try:
+        with SQLModelSession(engine) as db:
+            return effective_config(db)
+    except Exception:
+        logger.debug("Could not read runtime settings", exc_info=True)
+        from app.services.settings import LlmConfig
+
+        return LlmConfig(
+            provider="local",
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            model=settings.llm_model,
+            openrouter_site_url=settings.openrouter_site_url,
+            openrouter_site_name=settings.openrouter_site_name,
+        )
+
+
 def _build_client() -> OpenAI:
+    config = current_config()
+
     headers: dict[str, str] = {}
-    if settings.openrouter_site_url:
-        headers["HTTP-Referer"] = settings.openrouter_site_url
-    if settings.openrouter_site_name:
-        headers["X-Title"] = settings.openrouter_site_name
+    if config.openrouter_site_url:
+        headers["HTTP-Referer"] = config.openrouter_site_url
+    if config.openrouter_site_name:
+        headers["X-Title"] = config.openrouter_site_name
 
     kwargs: dict[str, Any] = {
-        "base_url": settings.llm_base_url,
+        "base_url": config.base_url,
         "timeout": settings.llm_timeout,
     }
     # Local servers usually need no key; OpenAI-compatible SDKs reject "".
-    if settings.llm_api_key:
-        kwargs["api_key"] = settings.llm_api_key
+    if config.api_key:
+        kwargs["api_key"] = config.api_key
     else:
         kwargs["api_key"] = "not-needed"
     if headers:
@@ -46,6 +77,17 @@ def get_client() -> OpenAI:
     return _client
 
 
+def _mark_used() -> None:
+    """Record that the provider was just used, for the auto-unload timer."""
+    try:
+        from app.services import model_manager
+
+        config = current_config()
+        model_manager.mark_used(config.base_url)
+    except Exception:
+        logger.debug("Could not mark provider usage", exc_info=True)
+
+
 def reset_client() -> None:
     """Drop the cached client (used after settings change / in tests)."""
     global _client
@@ -55,11 +97,11 @@ def reset_client() -> None:
 def model_name() -> str:
     """The model id sent to the provider.
 
-    ``LLM_MODEL`` is never hardcoded.  When it is unset we fall back to a
-    generic id: local servers such as llama.cpp serve a single model and
-    generally ignore the field, while cloud providers require a real id.
+    The model is never hardcoded.  When it is unset we fall back to a generic
+    id: local servers such as llama.cpp serve a single model and generally
+    ignore the field, while cloud providers require a real id.
     """
-    return settings.llm_model.strip() or "local-model"
+    return (current_config().model or "").strip() or "local-model"
 
 
 def chat_completion(
@@ -81,6 +123,7 @@ def chat_completion(
     if response_format is not None:
         kwargs["response_format"] = response_format
 
+    _mark_used()
     return get_client().chat.completions.create(**kwargs)
 
 
@@ -121,6 +164,7 @@ def stream_chat_completion(messages: list[dict[str, Any]]) -> Iterator[str]:
     model produced nothing but reasoning, the reasoning is yielded at the end
     so the caller still gets something.
     """
+    _mark_used()
     stream = get_client().chat.completions.create(
         model=model_name(),
         messages=messages,

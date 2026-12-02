@@ -152,4 +152,32 @@ class GapUpdate(BaseModel):
     detail: str | None = None
 
 
+# --- Settings ------------------------------------------------------------
+class SettingsOut(BaseModel):
+    provider: str
+    base_url: str
+    api_key_set: bool
+    model: str
+    model_id: str
+    auto_unload: bool
+    unload_after_seconds: int
+    vector_search_enabled: bool
+    embedding_model: str
+    retrieval_top_k: int
+    updated_at: dt.datetime
+
+
+class SettingsUpdate(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    model_id: str | None = None
+    auto_unload: bool | None = None
+    unload_after_seconds: int | None = Field(default=None, ge=0, le=3600)
+    vector_search_enabled: bool | None = None
+    embedding_model: str | None = None
+    retrieval_top_k: int | None = Field(default=None, ge=1, le=32)
+
+
 ProjectDetail.model_rebuild()
