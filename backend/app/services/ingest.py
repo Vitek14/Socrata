@@ -136,7 +136,9 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
                     )
                     project.indexed_chunks = chunk_total
                     project.indexed_at = datetime.now(UTC)
-                    db.add(project)
+                    # The row may have been detached by the earlier commit, so
+                    # re-fetch it before writing.
+                    db.add(db.get(Project, project_id))
                     db.commit()
                     logger.info(
                         "Project %s indexed: %s chunks", project_id, chunk_total
