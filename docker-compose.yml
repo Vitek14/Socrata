@@ -19,13 +19,19 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-socrata}:${POSTGRES_PASSWORD:-socrata}@postgres:5432/${POSTGRES_DB:-socrata}
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:9931/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
+      LLM_MODEL: ${LLM_MODEL:-local-model}
       OPENROUTER_SITE_URL: ${OPENROUTER_SITE_URL:-}
       OPENROUTER_SITE_NAME: ${OPENROUTER_SITE_NAME:-Socrata}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       SOCRATIC_MAX_TURNS: ${SOCRATIC_MAX_TURNS:-6}
+      # The address the backend reports to the frontend.
+      BACKEND_PUBLIC_URL: ${BACKEND_PUBLIC_URL:-http://localhost:8000}
+      # Document extraction: docling (default) or mineru, and the runner.
+      EXTRACTOR_DEVICE: ${EXTRACTOR_DEVICE:-auto}
+      EXTRACTOR_MODEL_PATH: ${EXTRACTOR_MODEL_PATH:-}
+      MINERU_PYTHON: ${MINERU_PYTHON:-G:\NEURO\mineru\.venv\Scripts\python.exe}
       DEBUG: ${DEBUG:-false}
     volumes:
       - socrata_storage:/app/storage

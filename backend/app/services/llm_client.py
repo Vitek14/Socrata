@@ -130,17 +130,53 @@ def chat_completion(
 def _message_text(message: Any) -> str:
     """Extract the assistant text from a completion message.
 
-    Reasoning models (Nemotron, DeepSeek-R1, ...) may return their answer in a
-    separate ``reasoning_content`` field and leave ``content`` empty, so the
-    reasoning is used as a fallback.
+    Reasoning models (Nemotron, Qwen3, DeepSeek-R1, ...) put their chain of
+    thought in ``reasoning_content`` and the answer in ``content``.  When the
+    answer is missing the reasoning is the best we have, but it is trimmed to
+    the part after the last "final answer" marker, so the thinking does not
+    leak into the app.
     """
     content = getattr(message, "content", None)
-    if content:
+    if content and content.strip():
         return content.strip()
+
     reasoning = getattr(message, "reasoning_content", None)
-    if reasoning:
-        return reasoning.strip()
+    if reasoning and reasoning.strip():
+        return _answer_from_reasoning(reasoning)
     return ""
+
+
+def _answer_from_reasoning(reasoning: str) -> str:
+    """Pull the answer out of a chain of thought."""
+    text = reasoning.strip()
+
+    # The model often restates the answer after one of these markers.
+    for marker in ("final answer:", "final answer", "answer:", "\nAnswer:"):
+        index = text.lower().rfind(marker.lower())
+        if index != -1:
+            candidate = text[index + len(marker) :].strip()
+            if candidate:
+                return candidate
+
+    # Otherwise drop the numbered reasoning steps and the preamble, and keep
+    # the prose that answers the question.
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    kept: list[str] = []
+    for line in lines:
+        stripped = line.lstrip("#*-> ").strip()
+        if not stripped:
+            continue
+        if stripped[0:1].isdigit():
+            continue
+        if stripped.lower().startswith(
+            ("here is", "here's", "thinking", "let me", "okay,", "first,", "next,")
+        ):
+            continue
+        kept.append(stripped)
+    if kept:
+        return "\n".join(kept).strip()
+
+    return text
 
 
 def chat_completion_text(

@@ -40,12 +40,15 @@ class Settings(BaseSettings):
     backend_public_url: str = "http://localhost:8000"
 
     # --- Document extraction --------------------------------------------
+    # Which extractor parses an uploaded PDF: "docling" or "mineru".
+    extractor: str = "docling"
     # Where the extractor's model weights live.  Empty means the library's
     # own cache.
     extractor_model_path: str = ""
     extractor_device: str = "auto"
     # MinerU lives in its own virtual environment.
     mineru_python: str = r"G:\NEURO\mineru\.venv\Scripts\python.exe"
+    mineru_tier: str = "standard"
 
     # Optional OpenRouter attribution headers
     openrouter_site_url: str = ""
