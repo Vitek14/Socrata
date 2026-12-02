@@ -134,14 +134,22 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
                         ],
                         embedding_model=embedding_model,
                     )
-                    # The row may have been detached by the earlier commit, so
-                    # the values are written to a freshly fetched row.
-                    fresh = db.get(Project, project_id)
-                    if fresh is not None:
-                        fresh.indexed_chunks = chunk_total
-                        fresh.indexed_at = datetime.now(UTC)
-                        db.add(fresh)
-                        db.commit()
+                    # The row in the session may be stale, so the count is
+                    # written with a direct statement.
+                    from sqlalchemy import text
+
+                    db.execute(
+                        text(
+                            "UPDATE projects SET indexed_chunks = :chunks, "
+                            "indexed_at = :at WHERE id = :pid"
+                        ),
+                        {
+                            "chunks": chunk_total,
+                            "at": datetime.now(UTC),
+                            "pid": project_id,
+                        },
+                    )
+                    db.commit()
                     logger.info(
                         "Project %s indexed: %s chunks", project_id, chunk_total
                     )
