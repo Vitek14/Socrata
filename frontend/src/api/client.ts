@@ -1,3 +1,4 @@
+import { useBackendStore } from "@/stores/backend";
 import type {
   AppSettings,
   Capabilities,
@@ -14,7 +15,16 @@ import type {
   SocraticMessage,
 } from "./types";
 
-export const BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+/**
+ * The address the API is reached at.
+ *
+ * Normally the SPA and the API share an origin (nginx proxies /api), so this
+ * is empty.  A desktop build can point it at a backend on the same machine.
+ */
+export function baseUrl(): string {
+  const stored = useBackendStore.getState().baseUrl;
+  return stored || import.meta.env.VITE_API_BASE_URL || "";
+}
 
 export class ApiError extends Error {
   status: number;
@@ -26,7 +36,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await fetch(`${baseUrl()}${path}`, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
@@ -89,8 +99,8 @@ export const api = {
     request<void>(`/api/projects/${id}`, { method: "DELETE" }),
 
   // The original PDF and the extracted text.
-  originalDocumentUrl: (id: number) => `${BASE}/api/projects/${id}/document`,
-  extractedTextUrl: (id: number) => `${BASE}/api/projects/${id}/text`,
+  originalDocumentUrl: (id: number) => `${baseUrl()}/api/projects/${id}/document`,
+  extractedTextUrl: (id: number) => `${baseUrl()}/api/projects/${id}/text`,
 
   reindexProject: (id: number) =>
     request<{ indexed: number; chapters?: number; skipped?: string }>(

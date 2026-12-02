@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SHORTCUT_ROWS } from "@/hooks/useShortcuts";
+import { useBackendStore } from "@/stores/backend";
 import { cn } from "@/lib/utils";
 import {
   DEVICES,
@@ -39,6 +40,11 @@ export function SettingsPage() {
     { id: string; source: string; loaded: boolean; details: Record<string, unknown> }[]
   >([]);
   const [discoverNote, setDiscoverNote] = useState("");
+
+  const backendUrl = useBackendStore((state) => state.baseUrl);
+  const setBackendUrl = useBackendStore((state) => state.setBaseUrl);
+  const resetBackendUrl = useBackendStore((state) => state.reset);
+  const [backendNote, setBackendNote] = useState("");
 
   useEffect(() => {
     if (settings.data) {
@@ -693,9 +699,51 @@ export function SettingsPage() {
           <CardHeader>
             <CardTitle>Backend</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm">
+          <CardContent className="space-y-4 text-sm">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="backend-url">
+                Backend address
+              </label>
+              <Input
+                id="backend-url"
+                value={backendUrl}
+                onChange={(event) => setBackendUrl(event.target.value)}
+                placeholder="Same origin (leave empty)"
+              />
+              <p className="text-xs text-muted-foreground">
+                A desktop build points this at 127.0.0.1 to reach a backend on
+                the same machine.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setBackendUrl(backendUrl);
+                    setBackendNote("Saved. The next request uses this address.");
+                  }}
+                >
+                  Use this address
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    resetBackendUrl();
+                    setBackendUrl("");
+                    setBackendNote("Back to the same origin.");
+                  }}
+                >
+                  Reset
+                </Button>
+              </div>
+              {backendNote ? (
+                <p className="text-xs text-muted-foreground">{backendNote}</p>
+              ) : null}
+            </div>
+
             <div>
-              <p className="text-xs text-muted-foreground">Address</p>
+              <p className="text-xs text-muted-foreground">Reported by the backend</p>
               <p className="font-mono text-xs">
                 {capabilities.data?.backend_url ?? "—"}
               </p>
@@ -706,10 +754,6 @@ export function SettingsPage() {
                 {capabilities.data?.storage_dir ?? "—"}
               </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              A desktop build talks to this same API over HTTP, so the backend
-              address is all that has to change.
-            </p>
           </CardContent>
         </Card>
       </div>

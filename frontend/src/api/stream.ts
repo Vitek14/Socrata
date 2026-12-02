@@ -1,4 +1,4 @@
-import { BASE } from "./client";
+import { baseUrl } from "./client";
 
 export interface SocraticStreamHandlers {
   onDelta?: (text: string) => void;
@@ -20,7 +20,7 @@ export async function streamSocratic(
   handlers: SocraticStreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await fetch(`${baseUrl()}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(body),

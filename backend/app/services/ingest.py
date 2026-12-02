@@ -14,6 +14,7 @@ from app.core.db import engine
 from app.crud import projects as crud
 from app.models import ImageAsset, Project
 from app.services import parser
+from app.services import project_files
 from app.services import settings as settings_service
 
 logger = logging.getLogger(__name__)
@@ -29,8 +30,6 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
 
         media_dir = settings.media_root / str(project_id)
         media_dir.mkdir(parents=True, exist_ok=True)
-
-        from app.services import project_files
 
         # Images live with the project; keep the old path working too.
         project_media = project_files.project_media_dir(project_id)
@@ -111,7 +110,6 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             # Build the vector index so the dialogue can retrieve passages
             # instead of sending a truncated chapter.
             try:
-                from app.services import settings as settings_service
                 from app.services import vectorstore
 
                 with Session(engine) as settings_db:

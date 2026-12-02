@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.core.db import engine, get_db
 from app.crud import projects as crud
 from app.models import Chapter, KnowledgeGap, Project
+from app.services import settings as settings_service
 from app.schemas import (
     GapCreate,
     GapUpdate,
@@ -143,8 +144,6 @@ async def create_project(
     if model_path is not None:
         overrides["extractor_model_path"] = model_path
     if overrides:
-        from app.services import settings as settings_service
-
         settings_service.save_settings(db, overrides)
 
     # Parsing runs in the background so the upload response returns immediately.
@@ -299,7 +298,6 @@ def reindex_project(project_id: int, db: Session = Depends(get_db)) -> dict[str,
     if not chapters:
         raise HTTPException(status_code=409, detail="Project has no parsed chapters")
 
-    from app.services import settings as settings_service
     from app.services import vectorstore
 
     with Session(engine) as settings_db:
