@@ -92,6 +92,17 @@ export const api = {
   listMessages: (sessionId: number) =>
     request<SocraticMessage[]>(`/api/sessions/${sessionId}/messages`),
 
+  getSessionContext: (sessionId: number) =>
+    request<{
+      retrieved: {
+        text: string;
+        chapter_title: string;
+        page_start: number;
+        page_end: number;
+        score: number;
+      }[];
+    }>(`/api/sessions/${sessionId}/context`),
+
   listGaps: (projectId: number) =>
     request<KnowledgeGap[]>(`/api/projects/${projectId}/gaps`),
 

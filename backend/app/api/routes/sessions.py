@@ -214,6 +214,21 @@ def list_messages(session_id: int, db: Session = Depends(get_db)) -> list[Socrat
     ]
 
 
+@router.get("/{session_id}/context")
+def retrieved_context(session_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The passages the tutor was given for the most recent turn."""
+    session = _session_or_404(db, session_id)
+    import json
+
+    for message in reversed(crud.list_messages(db, session.id or 0)):
+        if message.kind == "retrieved":
+            try:
+                return {"retrieved": json.loads(message.content)}
+            except (json.JSONDecodeError, TypeError):
+                return {"retrieved": []}
+    return {"retrieved": []}
+
+
 @router.post("/{session_id}/socratic/start")
 def start_socratic(
     session_id: int,

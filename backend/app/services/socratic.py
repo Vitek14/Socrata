@@ -611,6 +611,17 @@ def persist_turn(
             )
         )
 
+    if result.retrieved:
+        db.add(
+            SocraticMessage(
+                session_id=reading_session.id or 0,
+                role="assistant",
+                content=json.dumps(result.retrieved),
+                turn=reading_session.current_turn,
+                kind="retrieved",
+            )
+        )
+
     db.add(
         SocraticMessage(
             session_id=reading_session.id or 0,

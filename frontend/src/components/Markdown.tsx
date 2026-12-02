@@ -15,6 +15,11 @@ export function Markdown({
   children: string;
   className?: string;
 }) {
+  // The parser emits HTML comments as placeholders (an image or an
+  // undecoded formula).  Figures are shown separately below the text, so
+  // the placeholders are dropped.
+  const source = (children ?? "").replace(/<!--[\s\S]*?-->/g, "");
+
   return (
     <div className={cn("markdown", className)}>
       <ReactMarkdown
@@ -94,7 +99,7 @@ export function Markdown({
           hr: () => <hr className="my-5 border-border" />,
         }}
       >
-        {children}
+        {source}
       </ReactMarkdown>
     </div>
   );

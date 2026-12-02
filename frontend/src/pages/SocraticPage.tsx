@@ -53,9 +53,24 @@ export function SocraticPage() {
     enabled: Number.isFinite(sid),
   });
 
+  // Gaps for the whole project, so the counter is right on reload.
+  const projectGaps = useQuery({
+    queryKey: ["project-gaps", id],
+    queryFn: () => api.listGaps(id),
+    enabled: Number.isFinite(id),
+  });
+
   const history = useQuery({
     queryKey: ["messages", sid],
     queryFn: () => api.listMessages(sid),
+    enabled: Number.isFinite(sid),
+  });
+
+  // The passages the tutor was given on the last turn, so the panel
+  // survives a reload.
+  const context = useQuery({
+    queryKey: ["session-context", sid],
+    queryFn: () => api.getSessionContext(sid),
     enabled: Number.isFinite(sid),
   });
 
@@ -81,6 +96,12 @@ export function SocraticPage() {
       ),
     );
   }, [session.data]);
+
+  // Restore the passages shown to the tutor on the last turn.
+  useEffect(() => {
+    if (!context.data?.retrieved?.length) return;
+    setRetrieved(context.data.retrieved);
+  }, [context.data]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -181,7 +202,7 @@ export function SocraticPage() {
       subtitle={data.chapter?.title}
       actions={
         <Button variant="outline" onClick={() => navigate(`/projects/${id}/gaps`)}>
-          Gaps ({gaps.length})
+          Gaps ({projectGaps.data?.length ?? gaps.length})
         </Button>
       }
     >
