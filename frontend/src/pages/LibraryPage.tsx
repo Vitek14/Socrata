@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
@@ -6,6 +6,8 @@ import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useShortcuts } from "@/hooks/useShortcuts";
+import { useAppearanceStore } from "@/stores/appearance";
 
 export function LibraryPage() {
   const queryClient = useQueryClient();
@@ -42,6 +44,32 @@ export function LibraryPage() {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
+
+  const setTheme = useAppearanceStore((state) => state.setTheme);
+  const theme = useAppearanceStore((state) => state.theme);
+
+  useShortcuts(
+    useMemo(
+      () => [
+        {
+          keys: "n",
+          description: "Focus the file picker",
+          action: () => {
+            fileInput.current?.focus();
+            // The input keeps focus afterwards, which would block every
+            // other shortcut, so give it back to the page.
+            fileInput.current?.blur();
+          },
+        },
+        {
+          keys: "t",
+          description: "Toggle dark mode",
+          action: () => setTheme(theme === "dark" ? "light" : "dark"),
+        },
+      ],
+      [setTheme, theme],
+    ),
+  );
 
   return (
     <Layout

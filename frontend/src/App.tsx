@@ -5,8 +5,12 @@ import { ReadingPage } from "@/pages/ReadingPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SocraticPage } from "@/pages/SocraticPage";
 import { GapsPage } from "@/pages/GapsPage";
+import { useGlobalShortcuts } from "@/hooks/useShortcuts";
 
 export default function App() {
+  // Navigation shortcuts are available on every screen.
+  useGlobalShortcuts();
+
   return (
     <Routes>
       <Route path="/" element={<LibraryPage />} />

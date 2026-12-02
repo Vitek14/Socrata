@@ -22,6 +22,36 @@
     --input: 32 18% 84%;
     --ring: 24 70% 42%;
     --radius: 0.6rem;
+
+    /* Reading surface — overridden by the appearance store. */
+    --reading-font: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+    --reading-size: 1rem;
+    --reading-ink: inherit;
+    --reading-ink-muted: inherit;
+
+    color-scheme: light;
+  }
+
+  .dark {
+    --background: 24 12% 9%;
+    --foreground: 36 20% 92%;
+    --card: 24 12% 12%;
+    --card-foreground: 36 20% 92%;
+    --primary: 24 75% 58%;
+    --primary-foreground: 24 20% 10%;
+    --secondary: 26 12% 18%;
+    --secondary-foreground: 36 18% 88%;
+    --muted: 26 12% 17%;
+    --muted-foreground: 30 10% 62%;
+    --accent: 205 25% 20%;
+    --accent-foreground: 205 40% 88%;
+    --destructive: 0 60% 50%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 26 12% 22%;
+    --input: 26 12% 24%;
+    --ring: 24 75% 58%;
+
+    color-scheme: dark;
   }
 }
 
@@ -29,10 +59,25 @@
   * {
     @apply border-border;
   }
+
   body {
     @apply bg-background text-foreground antialiased;
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
   }
+}
+
+/* --- Reading surface -------------------------------------------------- */
+.reading-surface {
+  font-family: var(--reading-font);
+  font-size: var(--reading-size);
+  color: var(--reading-ink);
+}
+
+.reading-surface .reading-muted {
+  color: var(--reading-ink-muted);
 }
 
 .prose-reading {
@@ -50,3 +95,40 @@
   scrollbar-width: thin;
 }
 
+.markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* --- Keyboard shortcut hints ------------------------------------------- */
+kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  line-height: 1;
+  padding: 0.2rem 0.35rem;
+  border-radius: 0.25rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+
+/* --- Scrollbars -------------------------------------------------------- */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 9999px;
+    border: 2px solid hsl(var(--background));
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.6);
+  }
+}

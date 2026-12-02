@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import type { CatalogueModel, SettingsUpdate } from "@/api/types";
 import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
+import { AppearanceControls } from "@/components/AppearanceControls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SHORTCUT_ROWS } from "@/hooks/useShortcuts";
 import { cn } from "@/lib/utils";
 
 const PROVIDER_ORDER = ["local", "ollama", "openrouter", "custom"];
@@ -132,6 +134,15 @@ export function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Appearance</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <AppearanceControls />
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>Model provider</CardTitle>
@@ -363,6 +374,34 @@ export function SettingsPage() {
                   <p className="text-xs text-emerald-700">{unload.data.detail}</p>
                 ) : null}
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Keyboard shortcuts</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <table className="w-full text-sm">
+                <tbody>
+                  {SHORTCUT_ROWS.map(([keys, description]) => (
+                    <tr key={keys}>
+                      <td className="w-24 py-1 pr-4 align-top">
+                        {keys.split("+").map((part) => (
+                          <kbd key={part} className="mr-1">
+                            {part.toUpperCase()}
+                          </kbd>
+                        ))}
+                      </td>
+                      <td className="py-1 text-muted-foreground">{description}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-3 text-xs text-muted-foreground">
+                Shortcuts are ignored while you are typing in a field. Press{" "}
+                <kbd>?</kbd> anywhere to see this list.
+              </p>
             </CardContent>
           </Card>
         </div>

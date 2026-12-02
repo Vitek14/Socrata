@@ -6,6 +6,10 @@ import { Layout, ErrorNote, Spinner } from "@/components/Layout";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useShortcuts } from "@/hooks/useShortcuts";
+import { useAppearanceStore, type FontSize } from "@/stores/appearance";
+
+const SIZE_ORDER: FontSize[] = ["small", "medium", "large", "xlarge"];
 
 export function ReadingPage() {
   const { projectId, sessionId } = useParams();
@@ -47,6 +51,46 @@ export function ReadingPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zen]);
+
+  const fontSize = useAppearanceStore((state) => state.fontSize);
+  const setFontSize = useAppearanceStore((state) => state.setFontSize);
+
+  useShortcuts(
+    useMemo(
+      () => [
+        {
+          keys: "z",
+          description: "Toggle zen mode",
+          action: () => setZen((value) => !value),
+        },
+        {
+          keys: "+",
+          description: "Increase the font size",
+          action: () => {
+            const index = SIZE_ORDER.indexOf(fontSize);
+            if (index < SIZE_ORDER.length - 1) setFontSize(SIZE_ORDER[index + 1]);
+          },
+        },
+        {
+          keys: "=",
+          description: "Increase the font size",
+          action: () => {
+            const index = SIZE_ORDER.indexOf(fontSize);
+            if (index < SIZE_ORDER.length - 1) setFontSize(SIZE_ORDER[index + 1]);
+          },
+        },
+        {
+          keys: "-",
+          description: "Decrease the font size",
+          action: () => {
+            const index = SIZE_ORDER.indexOf(fontSize);
+            if (index > 0) setFontSize(SIZE_ORDER[index - 1]);
+          },
+        },
+      ],
+      [fontSize, setFontSize],
+    ),
+  );
 
   if (session.isLoading) {
     return (
@@ -107,7 +151,9 @@ export function ReadingPage() {
           ) : null}
 
           {showText ? (
-            <Markdown className="text-[0.98rem] leading-[1.8]">{chapter?.text ?? ""}</Markdown>
+            <Markdown className="reading-surface leading-[1.8]">
+              {chapter?.text ?? ""}
+            </Markdown>
           ) : null}
 
           {images.length > 0 ? (
@@ -184,7 +230,7 @@ export function ReadingPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <Markdown className="text-muted-foreground">{chapter.text}</Markdown>
+                <Markdown className="reading-surface leading-[1.8]">{chapter.text}</Markdown>
               </CardContent>
             </Card>
           ) : null}

@@ -1,6 +1,9 @@
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
+import { Moon, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAppearanceStore } from "@/stores/appearance";
+import { Button } from "@/components/ui/button";
 
 export function Layout({
   title,
@@ -32,10 +35,37 @@ export function Layout({
             <div className="mt-1 text-sm text-muted-foreground">{subtitle}</div>
           ) : null}
         </div>
-        {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          <ThemeToggle />
+        </div>
       </header>
       {children}
     </div>
+  );
+}
+
+/** Flip between light and dark, keeping "system" out of the way. */
+export function ThemeToggle() {
+  const theme = useAppearanceStore((state) => state.theme);
+  const setTheme = useAppearanceStore((state) => state.setTheme);
+
+  const dark =
+    theme === "dark" ||
+    (theme === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      title={dark ? "Switch to light mode (T)" : "Switch to dark mode (T)"}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      onClick={() => setTheme(dark ? "light" : "dark")}
+    >
+      {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+    </Button>
   );
 }
 

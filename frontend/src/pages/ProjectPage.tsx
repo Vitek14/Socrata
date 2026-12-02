@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/api/client";
@@ -6,6 +6,7 @@ import type { ChunkSize } from "@/api/types";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useShortcuts } from "@/hooks/useShortcuts";
 import { cn } from "@/lib/utils";
 
 const CHUNK_OPTIONS: { value: ChunkSize; label: string; hint: string }[] = [
@@ -53,6 +54,60 @@ export function ProjectPage() {
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
     },
   });
+
+  // "G" then "G" opens the gaps space.
+  const pendingG = useRef(false);
+
+  useShortcuts(
+    useMemo(
+      () => [
+        {
+          keys: "p",
+          description: "Generate the learning plan",
+          action: () => {
+            if (project.data?.status === "ready") plan.mutate();
+          },
+        },
+        {
+          keys: "r",
+          description: "Start or continue reading",
+          action: () => {
+            const existing = project.data?.sessions[0];
+            if (existing) {
+              navigate(`/projects/${id}/read/${existing.id}`);
+            } else {
+              const first = project.data?.plan?.sessions[0];
+              if (first) start.mutate(first.id);
+            }
+          },
+        },
+        {
+          keys: "f",
+          description: "Open the Socratic dialogue",
+          action: () => {
+            const existing = project.data?.sessions[0];
+            if (existing) navigate(`/projects/${id}/socratic/${existing.id}`);
+          },
+        },
+        {
+          keys: "g",
+          description: "Open the gaps space (press G twice)",
+          action: () => {
+            if (pendingG.current) {
+              pendingG.current = false;
+              navigate(`/projects/${id}/gaps`);
+              return;
+            }
+            pendingG.current = true;
+            window.setTimeout(() => {
+              pendingG.current = false;
+            }, 1200);
+          },
+        },
+      ],
+      [id, navigate, plan, project.data, start],
+    ),
+  );
 
   if (project.isLoading) {
     return (
