@@ -151,6 +151,66 @@ def test_connection(payload: dict, db: Session = Depends(get_db)) -> dict[str, o
     return result
 
 
+@router.get("/browse")
+def browse(
+    path: str = "",
+    show_files: bool = False,
+) -> dict[str, object]:
+    """List the folders under a path, so the UI can pick one.
+
+    The web app has no access to the file system, so the browser asks the
+    backend what is there.  A desktop build can use a native dialog instead.
+    """
+    from pathlib import Path
+
+    if not path:
+        # Start from a sensible place: the configured storage, then the
+        # drives that exist on this machine.
+        root = Path(env_settings.storage_dir)
+        candidates = [root]
+        for letter in "CDEFG":
+            drive = Path(f"{letter}:/")
+            if drive.exists():
+                candidates.append(drive)
+        return {
+            "path": "",
+            "parent": None,
+            "directories": [
+                {"name": str(candidate), "path": str(candidate)}
+                for candidate in candidates
+                if candidate.exists()
+            ],
+            "files": [],
+        }
+
+    target = Path(path).expanduser()
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(
+            status_code=404, detail=f"{target} is not a folder that exists."
+        )
+
+    directories: list[dict[str, str]] = []
+    files: list[dict[str, str]] = []
+    try:
+        for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+            if entry.is_dir():
+                directories.append({"name": entry.name, "path": str(entry)})
+            elif show_files and entry.is_file():
+                files.append({"name": entry.name, "path": str(entry)})
+    except PermissionError:
+        raise HTTPException(
+            status_code=403, detail=f"{target} cannot be read."
+        ) from None
+
+    parent = str(target.parent) if target.parent != target else None
+    return {
+        "path": str(target),
+        "parent": parent,
+        "directories": directories,
+        "files": files,
+    }
+
+
 @router.get("/local-models")
 def local_models(db: Session = Depends(get_db)) -> dict[str, object]:
     """Models the local provider currently has loaded."""

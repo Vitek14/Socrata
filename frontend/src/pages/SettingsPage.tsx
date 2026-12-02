@@ -4,6 +4,7 @@ import { api } from "@/api/client";
 import type { SettingsUpdate } from "@/api/types";
 import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
 import { AppearanceControls } from "@/components/AppearanceControls";
+import { FolderPicker } from "@/components/FolderPicker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -503,43 +504,26 @@ export function SettingsPage() {
               <CardTitle>Storage</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium" htmlFor="projects-dir">
-                  Project folder
-                </label>
-                <Input
-                  id="projects-dir"
-                  value={value("projects_dir", current.projects_dir)}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      projects_dir: event.target.value,
-                    }))
-                  }
-                  placeholder="Leave empty to use the storage volume"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Each project gets a folder with the original document, the
-                  extracted text and the images.
-                </p>
-              </div>
+              <FolderPicker
+                id="projects-dir"
+                label="Project folder"
+                value={value("projects_dir", current.projects_dir)}
+                onChange={(path) =>
+                  setDraft((previous) => ({ ...previous, projects_dir: path }))
+                }
+                placeholder="Leave empty to use the storage volume"
+                hint="Each project gets a folder with the original document, the extracted text and the images."
+              />
 
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium" htmlFor="documents-dir">
-                  Documents folder
-                </label>
-                <Input
-                  id="documents-dir"
-                  value={value("documents_dir", current.documents_dir)}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      documents_dir: event.target.value,
-                    }))
-                  }
-                  placeholder="Leave empty to keep documents with their project"
-                />
-              </div>
+              <FolderPicker
+                id="documents-dir"
+                label="Documents folder"
+                value={value("documents_dir", current.documents_dir)}
+                onChange={(path) =>
+                  setDraft((previous) => ({ ...previous, documents_dir: path }))
+                }
+                placeholder="Leave empty to keep documents with their project"
+              />
             </CardContent>
           </Card>
 
