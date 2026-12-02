@@ -1,10 +1,15 @@
 import type {
+  AppSettings,
+  CatalogueModel,
   ChunkSize,
   KnowledgeGap,
+  LocalModel,
   Plan,
   ProjectBrief,
   ProjectDetail,
+  ProviderPreset,
   ReadingSession,
+  SettingsUpdate,
   SocraticMessage,
 } from "./types";
 
@@ -116,4 +121,42 @@ export const api = {
 
   deleteGap: (projectId: number, gapId: number) =>
     request<void>(`/api/projects/${projectId}/gaps/${gapId}`, { method: "DELETE" }),
+
+  reindexProject: (projectId: number) =>
+    request<{ indexed: number; chapters?: number; skipped?: string }>(
+      `/api/projects/${projectId}/reindex`,
+      { method: "POST" },
+    ),
+
+  // --- Settings --------------------------------------------------------
+  getSettings: () => request<AppSettings>("/api/settings"),
+
+  updateSettings: (values: SettingsUpdate) =>
+    request<AppSettings>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(values),
+    }),
+
+  getModelCatalogue: () =>
+    request<{ providers: Record<string, ProviderPreset>; models: CatalogueModel[] }>(
+      "/api/settings/models",
+    ),
+
+  getAvailableModels: () =>
+    request<{ data: string[]; configured_model: string }>(
+      "/api/settings/available-models",
+    ),
+
+  getLocalModels: () => request<{ data: LocalModel[] }>("/api/settings/local-models"),
+
+  unloadLocalModel: () =>
+    request<{ ok: boolean; detail: string; provider?: string }>(
+      "/api/settings/unload",
+      { method: "POST" },
+    ),
+
+  applyCatalogueModel: (modelId: string) =>
+    request<AppSettings>(`/api/settings/apply-catalogue/${modelId}`, {
+      method: "POST",
+    }),
 };

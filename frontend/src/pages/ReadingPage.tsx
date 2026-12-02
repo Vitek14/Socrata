@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { Layout, ErrorNote, Spinner } from "@/components/Layout";
+import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -11,6 +12,7 @@ export function ReadingPage() {
   const id = Number(projectId);
   const navigate = useNavigate();
   const [showText, setShowText] = useState(true);
+  const [zen, setZen] = useState(false);
 
   const session = useQuery({
     queryKey: ["session", Number(sessionId)],
@@ -36,6 +38,16 @@ export function ReadingPage() {
     [project.data, session.data],
   );
 
+  // Zen mode is a full-screen reading surface: no chrome, no side panel.
+  useEffect(() => {
+    if (!zen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setZen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [zen]);
+
   if (session.isLoading) {
     return (
       <Layout title="Reading">
@@ -56,6 +68,71 @@ export function ReadingPage() {
   const chapter = data.chapter;
   const dialogueDone = data.status === "completed";
 
+  if (zen) {
+    return (
+      <div className="min-h-screen bg-background">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-background/95 px-5 py-3 backdrop-blur">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">
+              {chapter?.title ?? "Reading"}
+            </p>
+            {chapter ? (
+              <p className="text-xs text-muted-foreground">
+                pages {chapter.start_page}–{chapter.end_page}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setShowText((v) => !v)}>
+              {showText ? "Hide text" : "Show text"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setZen(false)}>
+              Exit zen (Esc)
+            </Button>
+          </div>
+        </div>
+
+        <main className="mx-auto w-full max-w-3xl px-6 py-10">
+          {chapter?.learning_objectives.length ? (
+            <div className="mb-8 rounded-lg border border-border bg-muted/40 p-5">
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Learning objectives
+              </p>
+              <ul className="list-inside list-disc space-y-1 text-sm text-muted-foreground">
+                {chapter.learning_objectives.map((objective, index) => (
+                  <li key={index}>{objective}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {showText ? (
+            <Markdown className="text-[0.98rem] leading-[1.8]">{chapter?.text ?? ""}</Markdown>
+          ) : null}
+
+          {images.length > 0 ? (
+            <div className="mt-10 space-y-6">
+              {images.map((image) => (
+                <figure key={image.id}>
+                  <img
+                    src={image.url}
+                    alt={image.caption || `Figure on page ${image.page_number}`}
+                    className="w-full rounded-md border border-border bg-white"
+                    loading="lazy"
+                  />
+                  <figcaption className="mt-1.5 text-xs text-muted-foreground">
+                    p.{image.page_number}
+                    {image.caption ? ` · ${image.caption}` : ""}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : null}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <Layout
       title={chapter?.title ?? "Reading"}
@@ -70,9 +147,14 @@ export function ReadingPage() {
           : undefined
       }
       actions={
-        <Button variant="outline" onClick={() => setShowText((value) => !value)}>
-          {showText ? "Hide text" : "Show text"}
-        </Button>
+        <>
+          <Button variant="outline" onClick={() => setShowText((value) => !value)}>
+            {showText ? "Hide text" : "Show text"}
+          </Button>
+          <Button variant="outline" onClick={() => setZen(true)}>
+            Zen mode
+          </Button>
+        </>
       }
     >
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
@@ -102,9 +184,7 @@ export function ReadingPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="prose-reading text-muted-foreground">
-                  {chapter.text || "No text was extracted for this chapter."}
-                </div>
+                <Markdown className="text-muted-foreground">{chapter.text}</Markdown>
               </CardContent>
             </Card>
           ) : null}

@@ -41,6 +41,9 @@ export function SocraticPage() {
   const [covered, setCovered] = useState<string[]>([]);
   const [remaining, setRemaining] = useState<string[]>([]);
   const [gaps, setGaps] = useState<string[]>([]);
+  const [retrieved, setRetrieved] = useState<
+    { chapter_title: string; page_start: number; page_end: number; score: number }[]
+  >([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const startedRef = useRef(false);
 
@@ -105,9 +108,11 @@ export function SocraticPage() {
         const coveredObjectives = (payload.covered_objectives as string[]) ?? [];
         const remainingObjectives = (payload.remaining_objectives as string[]) ?? [];
         const newGaps = (payload.gaps as string[]) ?? [];
+        const passages = (payload.retrieved as typeof retrieved) ?? [];
         setCovered(coveredObjectives);
         setRemaining(remainingObjectives);
         setGaps((previous) => [...previous, ...newGaps]);
+        if (passages.length > 0) setRetrieved(passages);
         if (payload.done) setDone(true);
       },
       onDone: () => {
@@ -216,6 +221,33 @@ export function SocraticPage() {
       ) : null}
 
       {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+      {retrieved.length > 0 ? (
+        <Card className="mb-4">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
+              Context the tutor is reading
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-1 text-xs text-muted-foreground">
+              {retrieved.map((passage, index) => (
+                <li key={index} className="flex items-center gap-2">
+                  <span className="truncate">{passage.chapter_title}</span>
+                  {passage.page_start ? (
+                    <span className="shrink-0 tabular-nums">
+                      p.{passage.page_start}–{passage.page_end}
+                    </span>
+                  ) : null}
+                  <span className="shrink-0 tabular-nums opacity-70">
+                    {(passage.score * 100).toFixed(0)}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardContent className="space-y-4 pt-5">

@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ReadingPage } from "@/pages/ReadingPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 import { SocraticPage } from "@/pages/SocraticPage";
 import { GapsPage } from "@/pages/GapsPage";
 
@@ -9,6 +10,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<LibraryPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
       <Route path="/projects/:projectId" element={<ProjectPage />} />
       <Route path="/projects/:projectId/read/:sessionId" element={<ReadingPage />} />
       <Route path="/projects/:projectId/socratic/:sessionId" element={<SocraticPage />} />

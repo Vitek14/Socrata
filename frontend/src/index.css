@@ -40,3 +40,13 @@
   line-height: 1.75;
   font-size: 0.95rem;
 }
+
+/* Markdown rendered by components/Markdown.tsx */
+.markdown img {
+  max-width: 100%;
+}
+
+.markdown pre {
+  scrollbar-width: thin;
+}
+

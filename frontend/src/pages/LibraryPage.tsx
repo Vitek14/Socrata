@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 
 export function LibraryPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -46,6 +47,11 @@ export function LibraryPage() {
     <Layout
       title="Socrata"
       subtitle="Upload a paper or book chapter, get a study plan, and be questioned on what you read."
+      actions={
+        <Button variant="outline" onClick={() => navigate("/settings")}>
+          Settings
+        </Button>
+      }
     >
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <div className="space-y-3">

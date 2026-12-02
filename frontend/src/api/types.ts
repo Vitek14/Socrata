@@ -98,3 +98,62 @@ export interface SocraticMessage {
   kind: "question" | "answer" | "closing";
   created_at: string;
 }
+
+// --- Settings ------------------------------------------------------------
+export interface AppSettings {
+  provider: string;
+  base_url: string;
+  api_key_set: boolean;
+  model: string;
+  model_id: string;
+  auto_unload: boolean;
+  unload_after_seconds: number;
+  vector_search_enabled: boolean;
+  embedding_model: string;
+  retrieval_top_k: number;
+  updated_at: string;
+}
+
+export interface SettingsUpdate {
+  provider?: string;
+  base_url?: string;
+  api_key?: string;
+  model?: string;
+  model_id?: string;
+  auto_unload?: boolean;
+  unload_after_seconds?: number;
+  vector_search_enabled?: boolean;
+  embedding_model?: string;
+  retrieval_top_k?: number;
+}
+
+export interface ProviderPreset {
+  label: string;
+  base_url: string;
+  api_key_needed: string;
+  notes: string;
+}
+
+export interface CatalogueModel {
+  id: string;
+  name: string;
+  provider: string;
+  family: string;
+  parameters: string;
+  size_hint: string;
+  context_hint: string;
+  notes: string;
+  download_url: string;
+  download_command: string;
+  cloud_id: string;
+  tags: string[];
+}
+
+export interface LocalModel {
+  id: string;
+  slots?: (number | string)[];
+  processing?: boolean;
+  source?: string;
+  size?: number;
+  expires_at?: string;
+}

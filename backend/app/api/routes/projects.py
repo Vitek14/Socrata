@@ -20,7 +20,7 @@ from fastapi import (
 from sqlmodel import Session
 
 from app.core.config import settings
-from app.core.db import get_db
+from app.core.db import engine, get_db
 from app.crud import projects as crud
 from app.models import Chapter, KnowledgeGap, Project
 from app.schemas import (
@@ -225,6 +225,44 @@ def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
         upload.unlink(missing_ok=True)
     db.delete(project)
     db.commit()
+
+
+@router.post("/{project_id}/reindex")
+def reindex_project(project_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Rebuild the vector index for a project."""
+    project = _project_or_404(db, project_id)
+    chapters = crud.list_chapters(db, project_id)
+    if not chapters:
+        raise HTTPException(status_code=409, detail="Project has no parsed chapters")
+
+    from app.services import settings as settings_service
+    from app.services import vectorstore
+
+    with Session(engine) as settings_db:
+        row = settings_service.get_settings_row(settings_db)
+        enabled = row.vector_search_enabled
+        embedding_model = row.embedding_model
+
+    if not enabled:
+        return {"indexed": 0, "skipped": "vector search is disabled in the settings"}
+
+    chunk_total = vectorstore.index_project(
+        settings.storage_dir,
+        project_id,
+        [
+            {
+                "id": chapter.id,
+                "index": chapter.index,
+                "title": chapter.title,
+                "start_page": chapter.start_page,
+                "end_page": chapter.end_page,
+                "text": chapter.text,
+            }
+            for chapter in chapters
+        ],
+        embedding_model=embedding_model,
+    )
+    return {"indexed": chunk_total, "chapters": len(chapters)}
 
 
 @router.post("/{project_id}/plan", response_model=PlanOut)
