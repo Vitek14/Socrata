@@ -18,7 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.core.db import engine, get_db
@@ -246,11 +246,45 @@ def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
     media_dir = settings.media_root / str(project_id)
     if media_dir.exists():
         shutil.rmtree(media_dir, ignore_errors=True)
+
+    from app.services import project_files
+
+    project_folder = project_files.project_dir(project_id)
+    if project_folder.exists():
+        shutil.rmtree(project_folder, ignore_errors=True)
+
     upload = settings.upload_dir / project.stored_filename
     if upload.exists():
         upload.unlink(missing_ok=True)
-    db.delete(project)
-    db.commit()
+
+    # The child rows have to go first: they point at the project.  The
+    # deletes are issued in dependency order on their own connection, because
+    # the ORM's unit of work sorts them by table and the foreign keys
+    # cross-reference.
+    from sqlalchemy import text
+
+    statements = [
+        "DELETE FROM socratic_messages WHERE session_id IN "
+        "(SELECT id FROM reading_sessions WHERE project_id = :pid)",
+        "DELETE FROM knowledge_gaps WHERE project_id = :pid",
+        "DELETE FROM reading_sessions WHERE project_id = :pid",
+        "DELETE FROM plan_sessions WHERE project_id = :pid",
+        "DELETE FROM learning_plans WHERE project_id = :pid",
+        "DELETE FROM images WHERE project_id = :pid",
+        "DELETE FROM chapters WHERE project_id = :pid",
+        "DELETE FROM projects WHERE id = :pid",
+    ]
+
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement), {"pid": project_id})
+
+    try:
+        from app.services import vectorstore
+
+        vectorstore.delete_project(settings.storage_dir, project_id)
+    except Exception:
+        logger.debug("Could not drop the vector index", exc_info=True)
 
 
 @router.get("/{project_id}/document")
@@ -324,6 +358,16 @@ def reindex_project(project_id: int, db: Session = Depends(get_db)) -> dict[str,
         ],
         embedding_model=embedding_model,
     )
+
+    from datetime import UTC, datetime
+
+    fresh = db.get(Project, project_id)
+    if fresh is not None:
+        fresh.indexed_chunks = chunk_total
+        fresh.indexed_at = datetime.now(UTC)
+        db.add(fresh)
+        db.commit()
+
     return {"indexed": chunk_total, "chapters": len(chapters)}
 
 

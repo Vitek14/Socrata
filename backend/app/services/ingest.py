@@ -134,12 +134,14 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
                         ],
                         embedding_model=embedding_model,
                     )
-                    project.indexed_chunks = chunk_total
-                    project.indexed_at = datetime.now(UTC)
                     # The row may have been detached by the earlier commit, so
-                    # re-fetch it before writing.
-                    db.add(db.get(Project, project_id))
-                    db.commit()
+                    # the values are written to a freshly fetched row.
+                    fresh = db.get(Project, project_id)
+                    if fresh is not None:
+                        fresh.indexed_chunks = chunk_total
+                        fresh.indexed_at = datetime.now(UTC)
+                        db.add(fresh)
+                        db.commit()
                     logger.info(
                         "Project %s indexed: %s chunks", project_id, chunk_total
                     )
