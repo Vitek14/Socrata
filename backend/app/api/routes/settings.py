@@ -107,15 +107,17 @@ def available_models(db: Session = Depends(get_db)) -> dict[str, object]:
 
 
 @router.get("/local-models")
-def local_models() -> dict[str, object]:
+def local_models(db: Session = Depends(get_db)) -> dict[str, object]:
     """Models the local provider currently has loaded."""
-    return {"data": list_local_models()}
+    row = settings_service.get_settings_row(db)
+    return {"data": list_local_models(row.base_url)}
 
 
 @router.post("/unload")
-def unload() -> dict[str, object]:
+def unload(db: Session = Depends(get_db)) -> dict[str, object]:
     """Unload the local model so the GPU is freed."""
-    result = unload_local_model()
+    row = settings_service.get_settings_row(db)
+    result = unload_local_model(row.base_url, row.model)
     if not result.get("ok"):
         raise HTTPException(status_code=502, detail=result.get("detail", "Unload failed"))
     return result

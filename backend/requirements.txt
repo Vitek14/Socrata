@@ -1,7 +1,9 @@
+# Direct dependencies.  The transitive set is pinned below to keep pip from
+# backtracking through dozens of docling-core releases during a Docker build.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
-pydantic==2.10.4
-pydantic-settings==2.7.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
 sqlmodel==0.0.22
 SQLAlchemy==2.0.36
 psycopg[binary]==3.2.3
@@ -11,3 +13,9 @@ openai==1.58.1
 docling==2.26.0
 pymupdf==1.25.1
 httpx==0.28.1
+chromadb==1.5.9
+
+# docling transitive pins (pip otherwise walks back through many releases)
+docling-core==2.74.0
+docling-ibm-models==3.15.0
+docling-parse==3.4.0

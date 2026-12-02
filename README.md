@@ -128,6 +128,15 @@ curl http://localhost:8000/api/llm/ping    # one-token round trip
    automatically in the *Gaps* space, grouped by chapter. You can also add gaps
    by hand.
 
+### Reading
+
+The chapter text is rendered as Markdown — headings, lists, tables and code
+blocks are formatted rather than shown raw.
+
+**Zen mode** strips the interface down to the text: no navigation, no side
+panel, a single centred column. Press *Zen mode* in the reading view, and
+`Esc` to leave it.
+
 ---
 
 ## Running without Docker
@@ -177,11 +186,19 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 | `GET` | `/api/llm/config` | The LLM settings the backend is using (key masked) |
 | `GET` | `/api/llm/models` | Models the configured provider exposes |
 | `GET` | `/api/llm/ping` | One-token round trip to verify the provider answers |
+| `GET` | `/api/settings` | The runtime configuration |
+| `PUT` | `/api/settings` | Update the runtime configuration |
+| `GET` | `/api/settings/models` | Model catalogue with download links |
+| `GET` | `/api/settings/available-models` | Models the provider exposes |
+| `GET` | `/api/settings/local-models` | Models the local server has loaded |
+| `POST` | `/api/settings/unload` | Release the local model so the GPU is freed |
+| `POST` | `/api/settings/apply-catalogue/{model_id}` | Select a catalogue entry |
 | `POST` | `/api/projects` | Upload a PDF (multipart). Returns the project immediately; parsing runs in the background |
 | `GET` | `/api/projects` | List projects |
 | `GET` | `/api/projects/{id}` | Full project detail (chapters, images, plan, sessions, gaps) |
 | `DELETE` | `/api/projects/{id}` | Delete a project and its stored files |
 | `POST` | `/api/projects/{id}/plan` | Generate a learning plan — body `{"chunk_size": "small\|medium\|large", "pace": "..."}` |
+| `POST` | `/api/projects/{id}/reindex` | Rebuild the vector index for a project |
 | `GET` | `/api/projects/{id}/gaps` | List knowledge gaps |
 | `POST` | `/api/projects/{id}/gaps` | Add a gap manually |
 | `PATCH` | `/api/projects/{id}/gaps/{gap_id}` | Resolve / reopen / edit a gap |
@@ -209,6 +226,75 @@ The SSE stream emits `meta`, `delta`, `turn`, `done` and `error` events. Each
 * **Turn budget.** `SOCRATIC_MAX_TURNS` (default 6) caps the number of
   questions. When the budget is exhausted the dialogue closes with a summary.
 * **Explicit close.** The tutor may close early with `[[STATUS:close]]`.
+
+---
+
+## Settings
+
+Everything is configurable from the **Settings** screen (`/settings`) at runtime —
+no restart, no editing `.env`:
+
+| Setting | What it does |
+| --- | --- |
+| **Provider** | `llama.cpp` (local), `Ollama` (local), `OpenRouter` (cloud) or a custom OpenAI-compatible endpoint. Choosing one fills in the base URL. |
+| **Base URL** | Where the provider lives. `http://host.docker.internal:8080/v1` reaches a server running on the host from inside Docker. |
+| **API key** | Optional for local servers, required for OpenRouter. Stored in the database, never returned to the browser. |
+| **Model id** | Sent verbatim to the provider. For llama.cpp this is only a label — the server serves one model at a time. |
+| **Vector search** | Index every chapter with Chroma and retrieve the passages relevant to each answer, instead of truncating the chapter. |
+| **Passages per turn** | How many retrieved passages go into each prompt. More coverage, longer prompt. |
+| **Unload when idle** | Release the GPU after a dialogue finishes. Applies to local providers. |
+
+The model catalogue lists every supported model with a **download link** and the
+exact command to fetch the weights. **No model weights are bundled in this
+repository** — the catalogue only points at them:
+
+```bash
+# llama.cpp / GGUF
+huggingface-cli download Qwen/Qwen2.5-7B-Instruct-GGUF \
+  qwen2.5-7b-instruct-q4_k_m.gguf --local-dir ./models
+
+# Ollama
+ollama pull qwen2.5:7b
+```
+
+Cloud models are used by their provider id (e.g. `anthropic/claude-sonnet-4.5` on
+OpenRouter) — nothing to download.
+
+### Freeing the GPU
+
+`llama.cpp` keeps its weights resident for the lifetime of the process. Two ways
+to release the GPU:
+
+1. **Let the server do it** — start it with `--sleep-idle-seconds 120` and it
+   releases the GPU after two minutes of inactivity. The Settings screen shows
+   the server as *Sleeping*.
+2. **Ask Socrata** — the *Unload now* button. This works with the llama.cpp
+   router (`--models-dir`) and with Ollama (`keep_alive: 0`). A single-model
+   `llama-server` has no unload endpoint, so the button explains that and you
+   stop the process instead.
+
+## Vector search
+
+Chroma runs **inside the backend**, persistent under `storage/chroma/`. There is
+no extra service to start.
+
+- After a document is parsed, every chapter is chunked on paragraph and
+  sentence boundaries (≈1 200 characters with overlap) and embedded.
+- Each turn, the passages most relevant to what the student just said are
+  retrieved and put in front of the tutor instead of a truncated chapter.
+- Retrieval is restricted to the chapter under study.
+- If the index is unavailable, the dialogue falls back to the previous
+  behaviour (truncated chapter text), so nothing breaks.
+
+The embedding model is Chroma's built-in ONNX `all-MiniLM-L6-v2` (384
+dimensions), downloaded once and cached — no API key and no GPU needed. Point
+`embedding_model` at a local llama.cpp embedding server if you prefer.
+
+Rebuild the index for an existing project with:
+
+```bash
+curl -X POST http://localhost:8000/api/projects/1/reindex
+```
 
 ---
 
@@ -260,14 +346,12 @@ See `backend/tests/README.md` for details.
 
 ## Known limitations (MVP)
 
-* **Context window.** The Socratic step sends the chapter text truncated to
-  `SOCRATIC_CONTEXT_CHARS` (default 12 000 characters) — roughly 3 000 tokens.
-  A chapter longer than that is cut off, so the tutor sees only its beginning
-  (the objectives still cover the whole chapter). For long books, split the
-  PDF into smaller files before uploading.
-* **No vector search.** The MVP passes chapter text directly to the LLM instead
-  of using embeddings. A Chroma-backed retrieval layer can be added inside
-  `services/` later without changing the API.
+* **Context window.** With vector search enabled (the default) the tutor receives
+  the passages most relevant to each answer, so long chapters are no longer
+  cut off. Without an index it falls back to truncating the chapter text to
+  `SOCRATIC_CONTEXT_CHARS` (default 12 000 characters).
+* **Retrieval is plain vector search.** No re-ranking, no hybrid search, no
+  query expansion. The passages are the top-k cosine matches.
 * **Chapter detection is heuristic.** Docling headings are used when present;
   otherwise the document is split into even page ranges. Fine for papers and
   short chapters.
@@ -291,7 +375,11 @@ See `backend/tests/README.md` for details.
 | `OPENROUTER_SITE_URL` | *(empty)* | Optional `HTTP-Referer` header |
 | `OPENROUTER_SITE_NAME` | *(empty)* | Optional `X-Title` header |
 | `SOCRATIC_MAX_TURNS` | `6` | Maximum questions per dialogue |
-| `SOCRATIC_CONTEXT_CHARS` | `12000` | Chapter text budget for the dialogue |
+| `SOCRATIC_CONTEXT_CHARS` | `12000` | Chapter text budget when no vector index is available |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 | `FRONTEND_PORT` | `3000` | Host port for the frontend (Nginx) |
 | `DEBUG` | `false` | Verbose logging |
+
+The LLM settings in `.env` are the **defaults**. Once you save anything in the
+Settings screen the database takes over, so the app keeps working without
+touching `.env` again.

@@ -326,8 +326,18 @@ export function SettingsPage() {
                         key={model.id}
                         className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
                       >
-                        <span className="truncate">{model.id}</span>
-                        <StatusBadge status={model.processing ? "parsing" : "ready"} />
+                        <span className="truncate" title={model.id}>
+                          {model.id}
+                        </span>
+                        <StatusBadge
+                          status={
+                            model.sleeping
+                              ? "sleeping"
+                              : model.processing
+                                ? "parsing"
+                                : "ready"
+                          }
+                        />
                       </li>
                     ))}
                   </ul>

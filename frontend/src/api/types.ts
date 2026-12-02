@@ -151,9 +151,9 @@ export interface CatalogueModel {
 
 export interface LocalModel {
   id: string;
-  slots?: (number | string)[];
-  processing?: boolean;
   source?: string;
+  sleeping?: boolean;
+  processing?: boolean;
   size?: number;
   expires_at?: string;
 }
