@@ -459,8 +459,13 @@ export function SettingsPage() {
                       MinerU:{" "}
                       {capabilities.data?.mineru_available
                         ? "available"
-                        : "not found — check the path in the settings"}
+                        : "not reachable from here"}
                     </li>
+                    {capabilities.data?.mineru_detail ? (
+                      <li className="text-muted-foreground/80">
+                        {capabilities.data.mineru_detail}
+                      </li>
+                    ) : null}
                   </ul>
                 </div>
               ) : null}

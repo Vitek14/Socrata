@@ -190,6 +190,7 @@ export interface Capabilities {
   devices: DeviceInfo;
   mineru_available: boolean;
   mineru_python: string;
+  mineru_detail?: string;
   extractors: string[];
   default_extractor: string;
   storage_dir: string;

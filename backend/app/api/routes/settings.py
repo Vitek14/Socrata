@@ -62,11 +62,21 @@ def update_settings(
 def capabilities() -> dict[str, object]:
     """What this machine can actually do."""
     devices = detect_devices()
+    mineru_python = env_settings.mineru_python
+    mineru_ok = mineru_available(mineru_python)
     return {
         "devices": devices.as_dict(),
-        "mineru_available": mineru_available(),
-        "mineru_python": env_settings.model_dump().get("mineru_python", "")
-        or "G:\\NEURO\\mineru\\.venv\\Scripts\\python.exe",
+        "mineru_available": mineru_ok,
+        "mineru_python": mineru_python,
+        "mineru_detail": (
+            "MinerU's environment was found."
+            if mineru_ok
+            else (
+                f"MinerU's Python was not found at {mineru_python}. It runs "
+                "outside the container, so it only works when the backend runs "
+                "natively."
+            )
+        ),
         "extractors": ["docling", "mineru"],
         "default_extractor": "docling",
         "storage_dir": str(env_settings.storage_dir),

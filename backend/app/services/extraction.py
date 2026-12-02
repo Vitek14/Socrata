@@ -375,4 +375,5 @@ def _outline_from_markdown(markdown: str) -> list[dict[str, Any]]:
 
 
 def mineru_available(python: str = DEFAULT_MINERU_PYTHON) -> bool:
+    """Whether MinerU's own environment can be reached from here."""
     return Path(python).exists()

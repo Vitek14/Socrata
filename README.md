@@ -186,14 +186,14 @@ shortcuts keep working.
 
 ## Running without Docker
 
-### Backend
+Running the backend natively is the faster way to work on it: no image build,
+no container overhead, and the extraction models get the GPU directly.
 
 ```bash
 cd backend
 python3.12 -m venv .venv
 source .venv/Scripts/activate        # Windows
 pip install -r requirements.txt
-cp ../.env.example .env              # then edit DATABASE_URL / LLM_* / LLM_MODEL
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -203,13 +203,18 @@ For a quick start with no database server, set:
 DATABASE_URL=sqlite:///./socrata.db
 ```
 
-Tables are created automatically at startup (SQLModel `create_all`). Alembic
-config is included for teams who prefer versioned migrations:
+Tables are created automatically at startup (SQLModel `create_all`), and any
+column added since the last release is added by a small migration helper.
+Alembic config is included for teams who prefer versioned migrations:
 
 ```bash
 alembic revision --autogenerate -m "init"
 alembic upgrade head
 ```
+
+**MinerU only works natively** — it runs in its own virtual environment, which
+a container cannot reach. The settings screen says so when it is not
+available.
 
 ### Frontend
 
@@ -220,6 +225,19 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 ```
 
 `npm run build` produces `dist/`, which the Nginx image serves in Docker.
+
+### Development script
+
+```bash
+# terminal 1 — the LLM
+G:\NEURO\llama-cpp\start.bat
+
+# terminal 2 — the backend
+cd backend && uvicorn app.main:app --reload --port 8000
+
+# terminal 3 — the frontend
+cd frontend && npm run dev
+```
 
 ---
 
@@ -234,6 +252,9 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 | `GET` | `/api/settings` | The runtime configuration |
 | `PUT` | `/api/settings` | Update the runtime configuration |
 | `GET` | `/api/settings/models` | Model catalogue with download links |
+| `GET` | `/api/settings/capabilities` | Which runners and extractors this machine offers |
+| `POST` | `/api/settings/discover-models` | Ask the provider which models it has |
+| `POST` | `/api/settings/test-connection` | Send a tiny completion to check the link |
 | `GET` | `/api/settings/available-models` | Models the provider exposes |
 | `GET` | `/api/settings/local-models` | Models the local server has loaded |
 | `POST` | `/api/settings/unload` | Release the local model so the GPU is freed |
@@ -244,6 +265,8 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 | `DELETE` | `/api/projects/{id}` | Delete a project and its stored files |
 | `POST` | `/api/projects/{id}/plan` | Generate a learning plan — body `{"chunk_size": "small\|medium\|large", "pace": "..."}` |
 | `POST` | `/api/projects/{id}/reindex` | Rebuild the vector index for a project |
+| `GET` | `/api/projects/{id}/document` | The original PDF |
+| `GET` | `/api/projects/{id}/text` | The extracted text, as Markdown |
 | `GET` | `/api/projects/{id}/gaps` | List knowledge gaps |
 | `POST` | `/api/projects/{id}/gaps` | Add a gap manually |
 | `PATCH` | `/api/projects/{id}/gaps/{gap_id}` | Resolve / reopen / edit a gap |
@@ -275,6 +298,79 @@ The SSE stream emits `meta`, `delta`, `turn`, `done` and `error` events. Each
 
 ---
 
+## Document extraction
+
+Socrata reads a PDF with one of two extractors, and the choice is made in the
+**Document extraction** panel of the settings screen.
+
+| Extractor | Notes |
+| --- | --- |
+| **Docling** (default) | Fast, good with headings and tables. Runs in-process. |
+| **MinerU** | Heavier, better with formulas and complex layouts. Runs in its own virtual environment. |
+
+**Model directory** — point this at a folder of already-downloaded weights and
+the extractor uses them instead of fetching them again. Leave it empty to use
+the library's own cache.
+
+**Inference runner** — `Automatic`, `CPU`, `CUDA` or `Vulkan`. The choice is
+resolved against what the machine actually offers, and the settings screen
+shows the result:
+
+```
+Available runners: cpu, cuda
+CUDA: yes — NVIDIA GeForce RTX 4060 Ti
+Vulkan: no
+```
+
+`Automatic` picks the GPU when there is one and falls back to the CPU
+otherwise. The same resolution happens at extraction time, so a runner that
+turns out to be unavailable falls back rather than failing.
+
+MinerU runs outside the backend process, in `G:\NEURO\mineru\.venv`. It only
+works when the backend runs natively — the settings screen says so when it
+cannot be reached.
+
+### Per-document settings
+
+Drop a PDF while holding **Shift** to open the advanced panel: the project
+title, the extraction model, the inference runner and the model directory can
+all be set for that one document.
+
+---
+
+## Models and providers
+
+The model list is **not** built into Socrata. The provider is asked what it
+has:
+
+| Provider | Where the list comes from |
+| --- | --- |
+| **llama.cpp** | `GET /models` on a router started with `--models-preset` |
+| **Ollama** | `GET /api/tags` on the local daemon |
+| **Ollama Cloud** | `GET https://ollama.com/api/tags` |
+| **OpenRouter** | Browse the catalogue and copy the model id |
+
+Press **Retrieve models** in the settings screen and pick one. Typing a model
+id by hand and ticking *Use this id as-is* overrides the retrieved list, so
+nothing is locked out.
+
+**Test connection** sends a tiny completion to the provider and reports what
+came back and how long it took.
+
+### llama.cpp
+
+Start the router with the preset file, which lists the models and loads them
+on demand:
+
+```bat
+G:\NEURO\llama-cpp\start.bat
+```
+
+It listens on **:9931** and serves the OpenAI-compatible API at
+`http://127.0.0.1:9931/v1`.
+
+---
+
 ## Settings
 
 Everything is configurable from the **Settings** screen (`/settings`) at runtime —
@@ -282,53 +378,31 @@ no restart, no editing `.env`:
 
 | Setting | What it does |
 | --- | --- |
-| **Provider** | `llama.cpp` (local), `Ollama` (local), `OpenRouter` (cloud) or a custom OpenAI-compatible endpoint. Choosing one fills in the base URL. |
-| **Base URL** | Where the provider lives. `http://host.docker.internal:8080/v1` reaches a server running on the host from inside Docker. |
+| **Provider** | `llama.cpp` (local), `Ollama` (local), `Ollama Cloud`, `OpenRouter` (cloud) or a custom OpenAI-compatible endpoint. Choosing one fills in the base URL. |
+| **Base URL** | Where the provider lives. `http://host.docker.internal:9931/v1` reaches a server running on the host from inside Docker. |
 | **API key** | Optional for local servers, required for OpenRouter. Stored in the database, never returned to the browser. |
-| **Model id** | Sent verbatim to the provider. For llama.cpp this is only a label — the server serves one model at a time. |
+| **Model id** | Sent verbatim to the provider. **Retrieve models** fills it in from the provider; a hand-typed id wins. |
+| **Document extraction** | The extractor, the model directory and the inference runner. |
 | **Vector search** | Index every chapter with Chroma and retrieve the passages relevant to each answer, instead of truncating the chapter. |
 | **Passages per turn** | How many retrieved passages go into each prompt. More coverage, longer prompt. |
+| **Storage** | Where the project folders and the original documents are written. |
+| **Backend address** | Where the frontend reaches the backend. A desktop build points this at `127.0.0.1`. |
 | **Unload when idle** | Release the GPU after a dialogue finishes. Applies to local providers. |
 
-The model catalogue lists every supported model with a **download link** and the
-exact command to fetch the weights. **No model weights are bundled in this
-repository** — the catalogue only points at them:
+### Storage
 
-```bash
-# llama.cpp / GGUF
-huggingface-cli download Qwen/Qwen2.5-7B-Instruct-GGUF \
-  qwen2.5-7b-instruct-q4_k_m.gguf --local-dir ./models
+Every project gets its own folder:
 
-# Ollama
-ollama pull qwen2.5:7b
+```
+projects/
+  <project-id>/
+    document.pdf     the original, opened by the "Original" button
+    document.md      the extracted text
+    media/           the extracted images
 ```
 
-Cloud models are used by their provider id (e.g. `anthropic/claude-sonnet-4.5` on
-OpenRouter) — nothing to download.
-
-**Local models** (llama.cpp / GGUF):
-
-| Model | Size | Context | Notes |
-| --- | --- | --- | --- |
-| Qwen2.5 7B Instruct | ~4.7 GB | 32k | Strong all-rounder — recommended |
-| Qwen2.5 3B Instruct | ~2.0 GB | 32k | Fastest; weaker at the marker protocol |
-| Qwen2.5 14B Instruct | ~9 GB | 32k | Noticeably better reasoning |
-| Llama 3.1 8B Instruct | ~4.9 GB | 128k | Long context, permissive licence |
-| Mistral 7B Instruct v0.3 | ~4.4 GB | 32k | Solid general quality |
-| Gemma 3 4B Instruct | ~2.5 GB | 32k | Good quality per gigabyte |
-| Nomic Embed Text v1.5 | ~0.3 GB | 8k | Embedding model for the vector index |
-
-**Cloud models** (OpenRouter — set `OPENROUTER_API_KEY` or paste the key into
-the settings screen):
-
-| Model | Context | Notes |
-| --- | --- | --- |
-| `openrouter/auto` | varies | Lets OpenRouter pick the price/quality sweet spot |
-| `anthropic/claude-sonnet-4.5` | 200k | Excellent at following structured output |
-| `meta-llama/llama-3.3-70b-instruct` | 128k | Strong general model |
-| `qwen/qwen-2.5-72b-instruct` | 32k | Strong open model in the cloud |
-| `google/gemini-2.0-flash-001` | 1M | Very long context, very fast, cheap |
-| `openai/gpt-4o-mini` | 128k | Cheap and fast, good enough |
+Point **Project folder** anywhere to move them, and **Documents folder** to
+collect the originals in one place instead.
 
 ### Freeing the GPU
 

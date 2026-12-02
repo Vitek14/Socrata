@@ -22,6 +22,24 @@ logger = logging.getLogger(__name__)
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("projects", "indexed_chunks", "INTEGER DEFAULT 0"),
     ("projects", "indexed_at", "TIMESTAMP"),
+    ("app_settings", "model_override", "BOOLEAN DEFAULT FALSE"),
+    ("app_settings", "extractor", "VARCHAR"),
+    ("app_settings", "extractor_model_path", "VARCHAR"),
+    ("app_settings", "extractor_device", "VARCHAR"),
+    ("app_settings", "mineru_tier", "VARCHAR"),
+    ("app_settings", "mineru_local", "BOOLEAN DEFAULT TRUE"),
+    ("app_settings", "projects_dir", "VARCHAR"),
+    ("app_settings", "documents_dir", "VARCHAR"),
+]
+
+# Values for rows that existed before a column was added.
+BACKFILL: list[tuple[str, str, str]] = [
+    ("app_settings", "extractor", "'docling'"),
+    ("app_settings", "extractor_model_path", "''"),
+    ("app_settings", "extractor_device", "'auto'"),
+    ("app_settings", "mineru_tier", "'standard'"),
+    ("app_settings", "projects_dir", "''"),
+    ("app_settings", "documents_dir", "''"),
 ]
 
 
@@ -51,4 +69,23 @@ def apply_migrations(engine: Engine) -> None:
         except Exception:
             logger.warning(
                 "Could not add column %s.%s", table, column, exc_info=True
+            )
+
+    _backfill(engine)
+
+
+def _backfill(engine: Engine) -> None:
+    """Give rows that predate a column a sensible value."""
+    for table, column, value in BACKFILL:
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        f"UPDATE {table} SET {column} = {value} "
+                        f"WHERE {column} IS NULL"
+                    )
+                )
+        except Exception:
+            logger.debug(
+                "Could not backfill %s.%s", table, column, exc_info=True
             )
