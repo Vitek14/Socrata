@@ -46,17 +46,22 @@ def list_models() -> dict[str, object]:
 def ping() -> dict[str, object]:
     """Send a short completion to verify the provider actually answers."""
     try:
-        text = llm_client.chat_completion_text(
+        response = llm_client.chat_completion(
             [
-                {"role": "system", "content": "Reply with a single word."},
                 {"role": "user", "content": "ping"},
             ],
-            # Reasoning models spend tokens on their chain of thought before
-            # answering, so the budget has to leave room for the answer.
+            temperature=0.0,
             max_tokens=200,
         )
+        message = response.choices[0].message
+        # Reasoning models put their chain of thought in a separate field.
+        # Prefer the plain answer; fall back to the reasoning only when
+        # there is no answer at all.
+        text = (getattr(message, "content", None) or "").strip()
+        if not text:
+            text = (getattr(message, "reasoning_content", None) or "").strip()
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"LLM provider did not answer: {exc}"
         ) from exc
-    return {"ok": True, "reply": text, "model": llm_client.model_name()}
+    return {"ok": True, "reply": text[:200], "model": llm_client.model_name()}
