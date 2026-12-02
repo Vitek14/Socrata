@@ -1,4 +1,4 @@
-"""Settings endpoints: provider, model, retrieval and local model management."""
+"""Settings endpoints: provider, model, extraction, storage and diagnostics."""
 
 from __future__ import annotations
 
@@ -7,37 +7,46 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
 
+from app.core.config import settings as env_settings
 from app.core.db import get_db
 from app.schemas import SettingsOut, SettingsUpdate
 from app.services import llm_client
+from app.services import providers
 from app.services import settings as settings_service
-from app.services.model_catalogue import PROVIDER_PRESETS, all_models, find_model
-from app.services.model_manager import (
-    list_local_models,
-    unload_local_model,
-)
+from app.services.extraction import detect_devices, mineru_available
+from app.services.model_manager import list_local_models, unload_local_model
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
-@router.get("", response_model=SettingsOut)
-def get_settings(db: Session = Depends(get_db)) -> SettingsOut:
-    row = settings_service.get_settings_row(db)
+def _to_out(row) -> SettingsOut:
     return SettingsOut(
         provider=row.provider,
         base_url=row.base_url,
         api_key_set=bool(row.api_key),
         model=row.model,
-        model_id=row.model_id,
+        model_override=row.model_override,
         auto_unload=row.auto_unload,
         unload_after_seconds=row.unload_after_seconds,
         vector_search_enabled=row.vector_search_enabled,
         embedding_model=row.embedding_model,
         retrieval_top_k=row.retrieval_top_k,
+        extractor=row.extractor,
+        extractor_model_path=row.extractor_model_path,
+        extractor_device=row.extractor_device,
+        mineru_tier=row.mineru_tier,
+        mineru_local=row.mineru_local,
+        projects_dir=row.projects_dir,
+        documents_dir=row.documents_dir,
         updated_at=row.updated_at,
     )
+
+
+@router.get("", response_model=SettingsOut)
+def get_settings(db: Session = Depends(get_db)) -> SettingsOut:
+    return _to_out(settings_service.get_settings_row(db))
 
 
 @router.put("", response_model=SettingsOut)
@@ -45,65 +54,91 @@ def update_settings(
     payload: SettingsUpdate, db: Session = Depends(get_db)
 ) -> SettingsOut:
     values = payload.model_dump(exclude_none=True)
-
-    # Clearing the API key needs an explicit empty string.
-    if "api_key" in values and values["api_key"] == "":
-        values["api_key"] = ""
-
     row = settings_service.save_settings(db, values)
-    return SettingsOut(
-        provider=row.provider,
-        base_url=row.base_url,
-        api_key_set=bool(row.api_key),
-        model=row.model,
-        model_id=row.model_id,
-        auto_unload=row.auto_unload,
-        unload_after_seconds=row.unload_after_seconds,
-        vector_search_enabled=row.vector_search_enabled,
-        embedding_model=row.embedding_model,
-        retrieval_top_k=row.retrieval_top_k,
-        updated_at=row.updated_at,
-    )
+    return _to_out(row)
 
 
-@router.get("/models")
-def list_catalogue() -> dict[str, object]:
-    """Every model the user can pick, with links to get the weights."""
+@router.get("/capabilities")
+def capabilities() -> dict[str, object]:
+    """What this machine can actually do."""
+    devices = detect_devices()
     return {
-        "providers": PROVIDER_PRESETS,
-        "models": [
-            {
-                "id": entry.id,
-                "name": entry.name,
-                "provider": entry.provider,
-                "family": entry.family,
-                "parameters": entry.parameters,
-                "size_hint": entry.size_hint,
-                "context_hint": entry.context_hint,
-                "notes": entry.notes,
-                "download_url": entry.download_url,
-                "download_command": entry.download_command,
-                "cloud_id": entry.cloud_id,
-                "tags": entry.tags,
-            }
-            for entry in all_models()
-        ],
+        "devices": devices.as_dict(),
+        "mineru_available": mineru_available(),
+        "mineru_python": env_settings.model_dump().get("mineru_python", "")
+        or "G:\\NEURO\\mineru\\.venv\\Scripts\\python.exe",
+        "extractors": ["docling", "mineru"],
+        "default_extractor": "docling",
+        "storage_dir": str(env_settings.storage_dir),
+        "backend_url": str(env_settings.backend_public_url),
     }
 
 
 @router.get("/available-models")
 def available_models(db: Session = Depends(get_db)) -> dict[str, object]:
-    """Models the currently configured provider actually exposes."""
-    try:
-        models = llm_client.get_client().models.list()
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502, detail=f"Could not reach the LLM provider: {exc}"
-        ) from exc
+    """Models the currently configured provider exposes."""
+    config = settings_service.effective_config(db)
+    result = providers.discover_models(
+        config.provider, config.base_url, config.api_key
+    )
     return {
-        "data": [model.id for model in getattr(models, "data", [])],
+        "ok": result.ok,
+        "detail": result.detail,
+        "endpoint": result.endpoint,
+        "data": [model.as_dict() for model in result.models],
         "configured_model": llm_client.model_name(),
+        "model_override": config.model_override,
     }
+
+
+@router.post("/discover-models")
+def discover_models(payload: dict, db: Session = Depends(get_db)) -> dict[str, object]:
+    """Ask a provider which models it has.  A hand-typed id overrides this."""
+    config = settings_service.effective_config(db)
+    provider = str(payload.get("provider") or config.provider)
+    base_url = str(payload.get("base_url") or config.base_url)
+    api_key = str(payload.get("api_key") or config.api_key)
+
+    result = providers.discover_models(provider, base_url, api_key)
+    return {
+        "ok": result.ok,
+        "detail": result.detail,
+        "endpoint": result.endpoint,
+        "data": [model.as_dict() for model in result.models],
+    }
+
+
+@router.post("/test-connection")
+def test_connection(payload: dict, db: Session = Depends(get_db)) -> dict[str, object]:
+    """Send a tiny completion to the provider to prove the link works."""
+    config = settings_service.effective_config(db)
+    provider = str(payload.get("provider") or config.provider)
+    base_url = str(payload.get("base_url") or config.base_url)
+    api_key = str(payload.get("api_key") or config.api_key)
+    model = str(payload.get("model") or config.model)
+
+    if provider == "ollama_cloud":
+        base_url = "https://ollama.com/api/v1"
+
+    # Use the values under test rather than the stored ones.
+    from app.services import settings as settings_module
+
+    original = settings_module.effective_config
+    settings_module.effective_config = lambda _db: settings_module.LlmConfig(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        model_override=bool(payload.get("model_override")),
+    )
+    llm_client.reset_client()
+    try:
+        result = providers.test_connection(provider, base_url, model, api_key)
+    finally:
+        settings_module.effective_config = original
+        llm_client.reset_client()
+
+    return result
 
 
 @router.get("/local-models")
@@ -121,37 +156,3 @@ def unload(db: Session = Depends(get_db)) -> dict[str, object]:
     if not result.get("ok"):
         raise HTTPException(status_code=502, detail=result.get("detail", "Unload failed"))
     return result
-
-
-@router.post("/apply-catalogue/{model_id}")
-def apply_catalogue(
-    model_id: str, db: Session = Depends(get_db)
-) -> SettingsOut:
-    """Select a catalogue entry: sets the provider and the model id."""
-    entry = find_model(model_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"Unknown model '{model_id}'")
-
-    preset = PROVIDER_PRESETS.get(entry.provider, {})
-    values: dict[str, object] = {
-        "provider": entry.provider,
-        "model": entry.cloud_id or entry.id,
-        "model_id": entry.id,
-    }
-    if preset.get("base_url"):
-        values["base_url"] = preset["base_url"]
-
-    row = settings_service.save_settings(db, values)
-    return SettingsOut(
-        provider=row.provider,
-        base_url=row.base_url,
-        api_key_set=bool(row.api_key),
-        model=row.model,
-        model_id=row.model_id,
-        auto_unload=row.auto_unload,
-        unload_after_seconds=row.unload_after_seconds,
-        vector_search_enabled=row.vector_search_enabled,
-        embedding_model=row.embedding_model,
-        retrieval_top_k=row.retrieval_top_k,
-        updated_at=row.updated_at,
-    )

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
-import type { CatalogueModel, SettingsUpdate } from "@/api/types";
+import type { SettingsUpdate } from "@/api/types";
 import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
 import { AppearanceControls } from "@/components/AppearanceControls";
 import { Button } from "@/components/ui/button";
@@ -9,35 +9,50 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SHORTCUT_ROWS } from "@/hooks/useShortcuts";
 import { cn } from "@/lib/utils";
-
-const PROVIDER_ORDER = ["local", "ollama", "openrouter", "custom"];
+import {
+  DEVICES,
+  EXTRACTORS,
+  MINERU_TIERS,
+  PROVIDERS,
+  findExtractor,
+  findProvider,
+} from "./providerPresets";
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
 
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const catalogue = useQuery({
-    queryKey: ["catalogue"],
-    queryFn: api.getModelCatalogue,
+  const capabilities = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: api.getCapabilities,
   });
   const localModels = useQuery({
     queryKey: ["local-models"],
     queryFn: api.getLocalModels,
-    refetchInterval: 10000,
+    refetchInterval: 15000,
   });
 
   const [draft, setDraft] = useState<SettingsUpdate>({});
   const [apiKey, setApiKey] = useState("");
-  const [filter, setFilter] = useState("");
+  const [modelOverride, setModelOverride] = useState(false);
+  const [discovered, setDiscovered] = useState<
+    { id: string; source: string; loaded: boolean; details: Record<string, unknown> }[]
+  >([]);
+  const [discoverNote, setDiscoverNote] = useState("");
 
   useEffect(() => {
-    if (settings.data) setDraft({});
+    if (settings.data) {
+      setDraft({});
+      setApiKey("");
+      setModelOverride(settings.data.model_override);
+    }
   }, [settings.data]);
 
   const save = useMutation({
     mutationFn: () =>
       api.updateSettings({
         ...draft,
+        model_override: modelOverride,
         ...(apiKey ? { api_key: apiKey } : {}),
       }),
     onSuccess: async () => {
@@ -47,18 +62,49 @@ export function SettingsPage() {
     },
   });
 
-  const applyCatalogue = useMutation({
-    mutationFn: (modelId: string) => api.applyCatalogueModel(modelId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+  const discover = useMutation({
+    mutationFn: () =>
+      api.discoverModels({
+        provider: draft.provider ?? settings.data?.provider,
+        base_url: draft.base_url ?? settings.data?.base_url,
+        api_key: apiKey || undefined,
+      }),
+    onSuccess: (result) => {
+      setDiscovered(result.data ?? []);
+      setDiscoverNote(
+        result.ok
+          ? `${result.data?.length ?? 0} model(s) from ${result.endpoint}`
+          : result.detail,
+      );
     },
+    onError: (error) => setDiscoverNote((error as Error).message),
+  });
+
+  const test = useMutation({
+    mutationFn: () =>
+      api.testConnection({
+        provider: draft.provider ?? settings.data?.provider,
+        base_url: draft.base_url ?? settings.data?.base_url,
+        api_key: apiKey || undefined,
+        model: draft.model ?? settings.data?.model,
+        model_override: modelOverride,
+      }),
+    onSuccess: (result) =>
+      setDiscoverNote(
+        result.ok
+          ? `Connected in ${result.elapsed_ms} ms — ${result.detail}`
+          : `Failed: ${result.detail}`,
+      ),
+    onError: (error) => setDiscoverNote((error as Error).message),
   });
 
   const unload = useMutation({
     mutationFn: () => api.unloadLocalModel(),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      setDiscoverNote(result.detail);
       await queryClient.invalidateQueries({ queryKey: ["local-models"] });
     },
+    onError: (error) => setDiscoverNote((error as Error).message),
   });
 
   const value = <K extends keyof SettingsUpdate>(
@@ -67,33 +113,18 @@ export function SettingsPage() {
   ): NonNullable<SettingsUpdate[K]> =>
     draft[key] !== undefined ? (draft[key] as NonNullable<SettingsUpdate[K]>) : fallback;
 
-  const providers = catalogue.data?.providers ?? {};
-  const models = useMemo(() => {
-    const all = catalogue.data?.models ?? [];
-    const needle = filter.trim().toLowerCase();
-    if (!needle) return all;
-    return all.filter((model) =>
-      [model.name, model.family, model.provider, model.parameters]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
-    );
-  }, [catalogue.data, filter]);
+  const current = settings.data;
+  const provider = findProvider(value("provider", current?.provider ?? "llamacpp"));
+  const extractor = findExtractor(value("extractor", current?.extractor ?? "docling"));
+  const devices = capabilities.data?.devices;
 
-  const grouped = useMemo(() => {
-    const groups = new Map<string, CatalogueModel[]>();
-    for (const model of models) {
-      const bucket = groups.get(model.provider) ?? [];
-      bucket.push(model);
-      groups.set(model.provider, bucket);
-    }
-    return PROVIDER_ORDER.filter((p) => groups.has(p)).map((provider) => [
-      provider,
-      groups.get(provider)!,
-    ] as const);
-  }, [models]);
+  const canDiscover = provider?.discoverable ?? false;
+  const dirty =
+    Object.keys(draft).length > 0 || apiKey.length > 0 || modelOverride !== (current?.model_override ?? false);
 
-  if (settings.isLoading || catalogue.isLoading) {
+  const extractorOptions = useMemo(() => EXTRACTORS, []);
+
+  if (settings.isLoading) {
     return (
       <Layout title="Settings">
         <Spinner label="Loading settings…" />
@@ -101,25 +132,25 @@ export function SettingsPage() {
     );
   }
 
-  if (settings.isError || !settings.data) {
+  if (settings.isError || !current) {
     return (
       <Layout title="Settings" back={{ to: "/", label: "All projects" }}>
-        <ErrorNote>{(settings.error as Error)?.message ?? "Could not load settings"}</ErrorNote>
+        <ErrorNote>
+          {(settings.error as Error)?.message ?? "Could not load settings"}
+        </ErrorNote>
       </Layout>
     );
   }
-
-  const current = settings.data;
 
   return (
     <Layout
       title="Settings"
       back={{ to: "/", label: "All projects" }}
-      subtitle="Choose the model that questions you, and how Socrata retrieves context."
+      subtitle="Choose the model that questions you, and how Socrata reads your documents."
       actions={
         <Button
           onClick={() => save.mutate()}
-          disabled={save.isPending || (Object.keys(draft).length === 0 && !apiKey)}
+          disabled={save.isPending || !dirty}
         >
           {save.isPending ? "Saving…" : "Save changes"}
         </Button>
@@ -134,6 +165,7 @@ export function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
+          {/* --- Appearance ------------------------------------------- */}
           <Card>
             <CardHeader>
               <CardTitle>Appearance</CardTitle>
@@ -143,6 +175,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
+          {/* --- Model provider ---------------------------------------- */}
           <Card>
             <CardHeader>
               <CardTitle>Model provider</CardTitle>
@@ -156,26 +189,25 @@ export function SettingsPage() {
                   id="provider"
                   value={value("provider", current.provider)}
                   onChange={(event) => {
-                    const provider = event.target.value;
-                    const preset = providers[provider];
+                    const chosen = findProvider(event.target.value);
                     setDraft((previous) => ({
                       ...previous,
-                      provider,
-                      ...(preset?.base_url ? { base_url: preset.base_url } : {}),
+                      provider: event.target.value,
+                      ...(chosen?.baseUrl ? { base_url: chosen.baseUrl } : {}),
                     }));
+                    setDiscovered([]);
+                    setDiscoverNote("");
                   }}
                   className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                 >
-                  {PROVIDER_ORDER.filter((p) => providers[p]).map((provider) => (
-                    <option key={provider} value={provider}>
-                      {providers[provider].label}
+                  {PROVIDERS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
                     </option>
                   ))}
                 </select>
-                {providers[value("provider", current.provider)]?.notes ? (
-                  <p className="text-xs text-muted-foreground">
-                    {providers[value("provider", current.provider)].notes}
-                  </p>
+                {provider ? (
+                  <p className="text-xs text-muted-foreground">{provider.notes}</p>
                 ) : null}
               </div>
 
@@ -187,10 +219,17 @@ export function SettingsPage() {
                   id="base-url"
                   value={value("base_url", current.base_url)}
                   onChange={(event) =>
-                    setDraft((previous) => ({ ...previous, base_url: event.target.value }))
+                    setDraft((previous) => ({
+                      ...previous,
+                      base_url: event.target.value,
+                    }))
                   }
-                  placeholder="http://host.docker.internal:8080/v1"
+                  placeholder="http://127.0.0.1:9931/v1"
                 />
+                <p className="text-xs text-muted-foreground">
+                  A desktop build can point this at 127.0.0.1 to reach a backend
+                  on the same machine.
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -207,13 +246,13 @@ export function SettingsPage() {
                   }
                 />
                 <p className="text-xs text-muted-foreground">
-                  {providers[value("provider", current.provider)]?.api_key_needed ===
-                  "yes"
+                  {provider?.apiKeyNeeded === "yes"
                     ? "This provider requires a key."
                     : "Optional for local servers."}
                 </p>
               </div>
 
+              {/* --- Model id ------------------------------------------ */}
               <div className="space-y-1.5">
                 <label className="text-sm font-medium" htmlFor="model-id">
                   Model id
@@ -222,17 +261,278 @@ export function SettingsPage() {
                   id="model-id"
                   value={value("model", current.model)}
                   onChange={(event) =>
-                    setDraft((previous) => ({ ...previous, model: event.target.value }))
+                    setDraft((previous) => ({
+                      ...previous,
+                      model: event.target.value,
+                    }))
                   }
-                  placeholder="local-model"
+                  placeholder="Qwen3.6-35B-A3B-UD-Q3_K_XL"
+                />
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={modelOverride}
+                    onChange={(event) => setModelOverride(event.target.checked)}
+                  />
+                  Use this id as-is, ignoring the provider's list
+                </label>
+              </div>
+
+              {/* --- Retrieve and test --------------------------------- */}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => discover.mutate()}
+                  disabled={discover.isPending || !canDiscover}
+                  title={
+                    canDiscover
+                      ? "Ask the provider which models it has"
+                      : "This provider does not publish a model list"
+                  }
+                >
+                  {discover.isPending ? "Retrieving…" : "Retrieve models"}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => test.mutate()}
+                  disabled={test.isPending}
+                >
+                  {test.isPending ? "Testing…" : "Test connection"}
+                </Button>
+              </div>
+
+              {discoverNote ? (
+                <p className="text-xs text-muted-foreground">{discoverNote}</p>
+              ) : null}
+
+              {provider?.downloadHint ? (
+                <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+                  {provider.downloadHint}
+                </p>
+              ) : null}
+
+              {discovered.length > 0 ? (
+                <ul className="space-y-1.5">
+                  {discovered.map((model) => (
+                    <li
+                      key={model.id}
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm",
+                        value("model", current.model) === model.id
+                          ? "border-primary bg-primary/10"
+                          : "border-border",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate">{model.id}</p>
+                        {typeof model.details?.context === "number" ? (
+                          <p className="text-xs text-muted-foreground">
+                            {Math.round(model.details.context / 1024)}k context
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {model.loaded ? <StatusBadge status="ready" /> : null}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setDraft((previous) => ({ ...previous, model: model.id }))
+                          }
+                        >
+                          Use
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          {/* --- Document extraction ----------------------------------- */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Document extraction</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="extractor">
+                  Extractor
+                </label>
+                <select
+                  id="extractor"
+                  value={value("extractor", current.extractor)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      extractor: event.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {extractorOptions.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {extractor?.description ??
+                    "Docling is the default."}{" "}
+                  <span className="font-medium">
+                    Currently: {current.extractor}
+                  </span>
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="model-path">
+                  Model directory
+                </label>
+                <Input
+                  id="model-path"
+                  value={value("extractor_model_path", current.extractor_model_path)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      extractor_model_path: event.target.value,
+                    }))
+                  }
+                  placeholder="Leave empty to use the library's own cache"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Sent verbatim to the provider. For llama.cpp this is only a label.
+                  Point this at a folder of already-downloaded weights to use
+                  them instead of fetching them again.
                 </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="device">
+                  Inference runner
+                </label>
+                <select
+                  id="device"
+                  value={value("extractor_device", current.extractor_device)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      extractor_device: event.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {DEVICES.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {DEVICES.find((option) => option.id === value("extractor_device", current.extractor_device))
+                    ?.description}
+                </p>
+              </div>
+
+              {devices ? (
+                <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+                  <p className="font-medium">This machine</p>
+                  <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                    <li>
+                      Available runners:{" "}
+                      {devices.available.join(", ") || "none detected"}
+                    </li>
+                    <li>
+                      CUDA:{" "}
+                      {devices.cuda_available
+                        ? `yes — ${devices.cuda_devices.join(", ") || "device present"}`
+                        : "no"}
+                    </li>
+                    <li>Vulkan: {devices.vulkan_available ? "yes" : "no"}</li>
+                    <li>
+                      MinerU:{" "}
+                      {capabilities.data?.mineru_available
+                        ? "available"
+                        : "not found — check the path in the settings"}
+                    </li>
+                  </ul>
+                </div>
+              ) : null}
+
+              {current.extractor === "mineru" ? (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" htmlFor="mineru-tier">
+                    MinerU tier
+                  </label>
+                  <select
+                    id="mineru-tier"
+                    value={value("mineru_tier", current.mineru_tier)}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        mineru_tier: event.target.value,
+                      }))
+                    }
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  >
+                    {MINERU_TIERS.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          {/* --- Storage ----------------------------------------------- */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Storage</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="projects-dir">
+                  Project folder
+                </label>
+                <Input
+                  id="projects-dir"
+                  value={value("projects_dir", current.projects_dir)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      projects_dir: event.target.value,
+                    }))
+                  }
+                  placeholder="Leave empty to use the storage volume"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Each project gets a folder with the original document, the
+                  extracted text and the images.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="documents-dir">
+                  Documents folder
+                </label>
+                <Input
+                  id="documents-dir"
+                  value={value("documents_dir", current.documents_dir)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      documents_dir: event.target.value,
+                    }))
+                  }
+                  placeholder="Leave empty to keep documents with their project"
+                />
               </div>
             </CardContent>
           </Card>
 
+          {/* --- Retrieval and local model ---------------------------- */}
           <Card>
             <CardHeader>
               <CardTitle>Retrieval</CardTitle>
@@ -276,9 +576,6 @@ export function SettingsPage() {
                     }))
                   }
                 />
-                <p className="text-xs text-muted-foreground">
-                  More passages mean better coverage but a longer prompt.
-                </p>
               </div>
             </CardContent>
           </Card>
@@ -341,13 +638,7 @@ export function SettingsPage() {
                           {model.id}
                         </span>
                         <StatusBadge
-                          status={
-                            model.sleeping
-                              ? "sleeping"
-                              : model.processing
-                                ? "parsing"
-                                : "ready"
-                          }
+                          status={model.sleeping ? "sleeping" : "ready"}
                         />
                       </li>
                     ))}
@@ -365,14 +656,6 @@ export function SettingsPage() {
                 >
                   {unload.isPending ? "Unloading…" : "Unload now"}
                 </Button>
-                {unload.isError ? (
-                  <p className="text-xs text-amber-700">
-                    {(unload.error as Error).message}
-                  </p>
-                ) : null}
-                {unload.isSuccess ? (
-                  <p className="text-xs text-emerald-700">{unload.data.detail}</p>
-                ) : null}
               </div>
             </CardContent>
           </Card>
@@ -408,71 +691,25 @@ export function SettingsPage() {
 
         <Card className="h-fit lg:sticky lg:top-8">
           <CardHeader>
-            <CardTitle>Model catalogue</CardTitle>
+            <CardTitle>Backend</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <Input
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              placeholder="Search models…"
-            />
-            <div className="max-h-[32rem] space-y-4 overflow-y-auto pr-1">
-              {grouped.map(([provider, entries]) => (
-                <div key={provider}>
-                  <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    {providers[provider]?.label ?? provider}
-                  </p>
-                  <ul className="space-y-2">
-                    {entries.map((model) => (
-                      <li
-                        key={model.id}
-                        className={cn(
-                          "rounded-md border px-3 py-2",
-                          current.model_id === model.id
-                            ? "border-primary bg-primary/5"
-                            : "border-border",
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">{model.name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {model.parameters} · {model.size_hint} · {model.context_hint}
-                            </p>
-                          </div>
-                          <Button
-                            size="sm"
-                            variant={current.model_id === model.id ? "secondary" : "outline"}
-                            onClick={() => applyCatalogue.mutate(model.id)}
-                            disabled={applyCatalogue.isPending}
-                          >
-                            {current.model_id === model.id ? "Selected" : "Use"}
-                          </Button>
-                        </div>
-                        {model.notes ? (
-                          <p className="mt-1 text-xs text-muted-foreground">{model.notes}</p>
-                        ) : null}
-                        {model.download_url ? (
-                          <a
-                            href={model.download_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1 inline-block text-xs text-primary underline"
-                          >
-                            Download / model page
-                          </a>
-                        ) : null}
-                        {model.download_command ? (
-                          <pre className="mt-1.5 overflow-x-auto rounded bg-muted px-2 py-1 text-[11px]">
-                            {model.download_command}
-                          </pre>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+          <CardContent className="space-y-3 text-sm">
+            <div>
+              <p className="text-xs text-muted-foreground">Address</p>
+              <p className="font-mono text-xs">
+                {capabilities.data?.backend_url ?? "—"}
+              </p>
             </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Storage</p>
+              <p className="break-all font-mono text-xs">
+                {capabilities.data?.storage_dir ?? "—"}
+              </p>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              A desktop build talks to this same API over HTTP, so the backend
+              address is all that has to change.
+            </p>
           </CardContent>
         </Card>
       </div>

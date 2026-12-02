@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app.core.db import engine
 from app.crud import projects as crud
 from app.models import ImageAsset, Project
 from app.services import parser
+from app.services import settings as settings_service
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,17 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
         media_dir = settings.media_root / str(project_id)
         media_dir.mkdir(parents=True, exist_ok=True)
 
+        from app.services import project_files
+
+        # Images live with the project; keep the old path working too.
+        project_media = project_files.project_media_dir(project_id)
+
+        extraction_config = settings_service.extraction_config(db)
+
         try:
-            parsed, parser_name = parser.parse_pdf(pdf_path, media_dir)
+            parsed, parser_name = parser.parse_pdf(
+                pdf_path, media_dir, extraction_config
+            )
         except Exception as exc:
             logger.exception("Parsing failed for project %s", project_id)
             project.status = "failed"
@@ -65,11 +76,33 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             project.outline = parsed.outline
             project.parsed_content = {
                 "parser": parser_name,
+                "device": parsed.device,
+                "model_path": parsed.model_path,
+                "warning": parsed.warning,
                 "pages": [
                     {"page_number": p.page_number, "text": p.text}
                     for p in parsed.pages
                 ],
             }
+
+            # Keep the extracted text next to the project.
+            try:
+                project_files.store_extracted_text(
+                    project_id,
+                    "\n\n".join(p.text for p in parsed.pages),
+                )
+            except Exception:
+                logger.warning("Could not store the extracted text", exc_info=True)
+
+            # And a copy of the images, so the project folder is complete.
+            try:
+                for image in parsed.images:
+                    source = media_dir / image.path
+                    if source.exists():
+                        shutil.copy2(source, project_media / image.path)
+            except Exception:
+                logger.warning("Could not copy images into the project", exc_info=True)
+
             project.status = "ready"
             project.error = None
             db.add(project)

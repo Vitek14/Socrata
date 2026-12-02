@@ -1,9 +1,9 @@
-"""PDF parsing via Docling, with a PyMuPDF fallback.
+"""PDF parsing and chapter segmentation.
 
-Produces:
-  * per-page text
-  * extracted images (saved under storage/media/{project_id}/)
-  * a structural outline (headings) used to build chapters and the TOC
+The heavy lifting lives in ``services/extraction.py``: it picks the extractor
+(Docling or MinerU), the model directory and the inference runner.  This
+module turns the extracted document into the structure the app stores:
+per-page text, images and a chapter outline.
 """
 
 from __future__ import annotations
@@ -47,6 +47,10 @@ class ParsedDocument:
     pages: list[ParsedPage] = field(default_factory=list)
     images: list[ParsedImage] = field(default_factory=list)
     outline: list[dict[str, Any]] = field(default_factory=list)
+    extractor: str = "docling"
+    device: str = "cpu"
+    model_path: str = ""
+    warning: str = ""
 
     @property
     def page_count(self) -> int:
@@ -54,100 +58,10 @@ class ParsedDocument:
 
 
 # --------------------------------------------------------------------------
-# Docling
+# Outline
 # --------------------------------------------------------------------------
-def _run_docling(pdf_path: Path, media_dir: Path) -> ParsedDocument:
-    from docling.document_converter import DocumentConverter, PdfFormatOption
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import PdfPipelineOptions
-
-    pipeline_options = PdfPipelineOptions()
-    pipeline_options.generate_page_images = True
-    pipeline_options.generate_picture_images = True
-    pipeline_options.images_scale = 2.0
-    pipeline_options.do_ocr = False
-    pipeline_options.do_table_structure = True
-
-    converter = DocumentConverter(
-        format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)
-        }
-    )
-    result = converter.convert(str(pdf_path))
-    doc = result.document
-
-    parsed = ParsedDocument()
-
-    # --- pages -----------------------------------------------------------
-    page_sizes: dict[int, tuple[float, float]] = {}
-    for page in doc.pages:
-        size = getattr(page, "size", None)
-        if size is not None:
-            page_sizes[int(page.page_no)] = (float(size.width), float(size.height))
-
-    for page_no in range(1, len(doc.pages) + 1):
-        try:
-            text = doc.export_to_markdown(page_no=page_no)
-        except Exception:  # pragma: no cover - defensive
-            logger.debug("export_to_markdown failed for page %s", page_no, exc_info=True)
-            text = ""
-        width, height = page_sizes.get(page_no, (0.0, 0.0))
-        parsed.pages.append(
-            ParsedPage(page_number=page_no, text=text, width=width, height=height)
-        )
-
-    # --- pictures -------------------------------------------------------
-    media_dir.mkdir(parents=True, exist_ok=True)
-    counter = 0
-    for picture in doc.pictures:
-        counter += 1
-        page_no = 1
-        bbox: list[float] = []
-        try:
-            prov = picture.prov[0] if picture.prov else None
-            if prov is not None:
-                page_no = int(getattr(prov, "page_no", 1) or 1)
-                box = prov.bbox
-                if box is not None:
-                    bbox = [
-                        float(box.l),
-                        float(box.t),
-                        float(box.r),
-                        float(box.b),
-                    ]
-        except Exception:  # pragma: no cover - defensive
-            logger.debug("Could not read picture metadata", exc_info=True)
-
-        filename = f"image_{counter:04d}.png"
-        target = media_dir / filename
-        try:
-            pil_image = picture.get_image(doc)
-            if pil_image is None:
-                continue
-            pil_image.save(target)
-        except Exception:
-            logger.warning("Failed to save picture %s", filename, exc_info=True)
-            continue
-
-        caption = ""
-        try:
-            captions = picture.captions or []
-            if captions:
-                caption = captions[0].text
-        except Exception:
-            pass
-
-        parsed.images.append(
-            ParsedImage(page_number=page_no, path=filename, bbox=bbox, caption=caption)
-        )
-
-    # --- outline --------------------------------------------------------
-    parsed.outline = _build_outline(doc)
-    return parsed
-
-
-def _build_outline(doc: Any) -> list[dict[str, Any]]:
-    """Collect headings from Docling's document structure."""
+def build_outline_from_document(doc: Any) -> list[dict[str, Any]]:
+    """Collect headings from a Docling document."""
     outline: list[dict[str, Any]] = []
     try:
         for item in doc.texts:
@@ -161,11 +75,7 @@ def _build_outline(doc: Any) -> list[dict[str, Any]]:
             if page is None:
                 continue
             outline.append(
-                {
-                    "title": text,
-                    "level": HEADING_LABELS[label],
-                    "page": page,
-                }
+                {"title": text, "level": HEADING_LABELS[label], "page": page}
             )
     except Exception:  # pragma: no cover - defensive
         logger.debug("Heading extraction failed", exc_info=True)
@@ -182,11 +92,34 @@ def _page_of_prov(item: Any) -> int | None:
     return None
 
 
+def _outline_from_text(pages: list[ParsedPage]) -> list[dict[str, Any]]:
+    """Heuristic outline built from markdown headings in page text."""
+    outline: list[dict[str, Any]] = []
+    for page in pages:
+        for line in page.text.splitlines():
+            stripped = line.strip()
+            if not stripped or len(stripped) > MAX_HEADING_LEN:
+                continue
+            markdown = re.match(r"^(#{1,6})\s+(.*)$", stripped)
+            if markdown:
+                outline.append(
+                    {
+                        "title": markdown.group(2).strip(),
+                        "level": len(markdown.group(1)),
+                        "page": page.page_number,
+                    }
+                )
+                continue
+            if re.match(r"^(\d+\.|[A-Z]\.)\s+\S", stripped) and len(stripped.split()) <= 12:
+                outline.append({"title": stripped, "level": 2, "page": page.page_number})
+    return outline
+
+
 # --------------------------------------------------------------------------
 # PyMuPDF fallback
 # --------------------------------------------------------------------------
 def _run_pymupdf(pdf_path: Path, media_dir: Path) -> ParsedDocument:
-    """Fallback parser used when Docling fails."""
+    """Last-resort parser, used when every extractor fails."""
     import fitz  # PyMuPDF
 
     parsed = ParsedDocument()
@@ -222,31 +155,59 @@ def _run_pymupdf(pdf_path: Path, media_dir: Path) -> ParsedDocument:
             except Exception:
                 logger.debug("Could not extract image xref %s", xref, exc_info=True)
     doc.close()
-    parsed.outline = _outline_from_text(parsed)
+    parsed.outline = _outline_from_text(parsed.pages)
+    parsed.extractor = "pymupdf"
     return parsed
 
 
-def _outline_from_text(parsed: ParsedDocument) -> list[dict[str, Any]]:
-    """Heuristic outline built from markdown headings in page text."""
-    outline: list[dict[str, Any]] = []
-    for page in parsed.pages:
-        for line in page.text.splitlines():
-            stripped = line.strip()
-            if not stripped or len(stripped) > MAX_HEADING_LEN:
-                continue
-            markdown = re.match(r"^(#{1,6})\s+(.*)$", stripped)
-            if markdown:
-                outline.append(
-                    {
-                        "title": markdown.group(2).strip(),
-                        "level": len(markdown.group(1)),
-                        "page": page.page_number,
-                    }
-                )
-                continue
-            if re.match(r"^(\d+\.|[A-Z]\.)\s+\S", stripped) and len(stripped.split()) <= 12:
-                outline.append({"title": stripped, "level": 2, "page": page.page_number})
-    return outline
+# --------------------------------------------------------------------------
+# Public API
+# --------------------------------------------------------------------------
+def parse_pdf(
+    pdf_path: Path,
+    media_dir: Path,
+    config: Any = None,
+) -> tuple[ParsedDocument, str]:
+    """Parse a PDF.  Returns (document, extractor_name)."""
+    from app.services import extraction
+
+    if config is None:
+        config = extraction.ExtractionConfig()
+
+    try:
+        result = extraction.extract(pdf_path, config, media_dir)
+    except Exception:
+        logger.warning("Extraction failed, falling back to PyMuPDF", exc_info=True)
+        parsed = _run_pymupdf(pdf_path, media_dir)
+        return parsed, "pymupdf"
+
+    pages: list[ParsedPage] = []
+    for page in result.markdown.split("\n\n"):
+        pages.append(ParsedPage(page_number=len(pages) + 1, text=page))
+
+    parsed = ParsedDocument(
+        pages=pages,
+        images=[
+            ParsedImage(
+                page_number=image.get("page_number", 0),
+                path=image["filename"],
+                bbox=list(image.get("bbox") or []),
+                caption=image.get("caption", ""),
+            )
+            for image in result.images
+        ],
+        outline=result.outline,
+        extractor=result.extractor,
+        device=result.device,
+        model_path=result.model_path,
+        warning=result.warning,
+    )
+
+    if not parsed.pages:
+        parsed = _run_pymupdf(pdf_path, media_dir)
+        return parsed, "pymupdf"
+
+    return parsed, result.extractor
 
 
 # --------------------------------------------------------------------------
@@ -259,8 +220,8 @@ def segment_chapters(
 
     Returns a list of dicts: title, start_page, end_page, text, headings.
     """
-    # Only level <= 2 headings become chapter boundaries; level 3 stays a
-    # sub-heading inside the chapter it belongs to.
+    # Only level <= 2 headings become chapter boundaries; level 3 stays inside
+    # the chapter it belongs to.
     boundaries: list[tuple[int, str]] = []
     last_page = 0
     for entry in parsed.outline:
@@ -324,19 +285,3 @@ def _split_by_pages(parsed: ParsedDocument, target_chapters: int) -> list[dict[s
         )
         start = end + 1
     return chapters
-
-
-# --------------------------------------------------------------------------
-# Public API
-# --------------------------------------------------------------------------
-def parse_pdf(pdf_path: Path, media_dir: Path) -> tuple[ParsedDocument, str]:
-    """Parse a PDF.  Returns (document, parser_name)."""
-    try:
-        parsed = _run_docling(pdf_path, media_dir)
-        if parsed.page_count == 0:
-            raise RuntimeError("Docling returned no pages")
-        return parsed, "docling"
-    except Exception:
-        logger.warning("Docling parsing failed, falling back to PyMuPDF", exc_info=True)
-        parsed = _run_pymupdf(pdf_path, media_dir)
-        return parsed, "pymupdf"

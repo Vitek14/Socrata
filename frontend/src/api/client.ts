@@ -1,13 +1,14 @@
 import type {
   AppSettings,
-  CatalogueModel,
+  Capabilities,
   ChunkSize,
+  ConnectionTest,
+  DiscoveryResult,
   KnowledgeGap,
   LocalModel,
   Plan,
   ProjectBrief,
   ProjectDetail,
-  ProviderPreset,
   ReadingSession,
   SettingsUpdate,
   SocraticMessage,
@@ -64,15 +65,38 @@ export const api = {
 
   getProject: (id: number) => request<ProjectDetail>(`/api/projects/${id}`),
 
-  uploadProject: (file: File, title?: string) => {
+  uploadProject: (
+    file: File,
+    title?: string,
+    options?: {
+      extractor?: string;
+      device?: string;
+      modelPath?: string;
+    },
+  ) => {
     const form = new FormData();
     form.append("file", file);
     if (title) form.append("title", title);
+    if (options?.extractor) form.append("extractor", options.extractor);
+    if (options?.device) form.append("device", options.device);
+    if (options?.modelPath !== undefined) {
+      form.append("model_path", options.modelPath);
+    }
     return request<ProjectBrief>("/api/projects", { method: "POST", body: form });
   },
 
   deleteProject: (id: number) =>
     request<void>(`/api/projects/${id}`, { method: "DELETE" }),
+
+  // The original PDF and the extracted text.
+  originalDocumentUrl: (id: number) => `${BASE}/api/projects/${id}/document`,
+  extractedTextUrl: (id: number) => `${BASE}/api/projects/${id}/text`,
+
+  reindexProject: (id: number) =>
+    request<{ indexed: number; chapters?: number; skipped?: string }>(
+      `/api/projects/${id}/reindex`,
+      { method: "POST" },
+    ),
 
   generatePlan: (id: number, chunkSize: ChunkSize, pace?: string) =>
     request<Plan>(`/api/projects/${id}/plan`, {
@@ -133,12 +157,6 @@ export const api = {
   deleteGap: (projectId: number, gapId: number) =>
     request<void>(`/api/projects/${projectId}/gaps/${gapId}`, { method: "DELETE" }),
 
-  reindexProject: (projectId: number) =>
-    request<{ indexed: number; chapters?: number; skipped?: string }>(
-      `/api/projects/${projectId}/reindex`,
-      { method: "POST" },
-    ),
-
   // --- Settings --------------------------------------------------------
   getSettings: () => request<AppSettings>("/api/settings"),
 
@@ -148,15 +166,29 @@ export const api = {
       body: JSON.stringify(values),
     }),
 
-  getModelCatalogue: () =>
-    request<{ providers: Record<string, ProviderPreset>; models: CatalogueModel[] }>(
-      "/api/settings/models",
-    ),
+  getCapabilities: () => request<Capabilities>("/api/settings/capabilities"),
 
-  getAvailableModels: () =>
-    request<{ data: string[]; configured_model: string }>(
-      "/api/settings/available-models",
-    ),
+  discoverModels: (payload: {
+    provider?: string;
+    base_url?: string;
+    api_key?: string;
+  }) =>
+    request<DiscoveryResult>("/api/settings/discover-models", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  testConnection: (payload: {
+    provider?: string;
+    base_url?: string;
+    api_key?: string;
+    model?: string;
+    model_override?: boolean;
+  }) =>
+    request<ConnectionTest>("/api/settings/test-connection", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getLocalModels: () => request<{ data: LocalModel[] }>("/api/settings/local-models"),
 
@@ -165,9 +197,4 @@ export const api = {
       "/api/settings/unload",
       { method: "POST" },
     ),
-
-  applyCatalogueModel: (modelId: string) =>
-    request<AppSettings>(`/api/settings/apply-catalogue/${modelId}`, {
-      method: "POST",
-    }),
 };

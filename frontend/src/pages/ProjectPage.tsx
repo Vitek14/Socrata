@@ -154,6 +154,13 @@ export function ProjectPage() {
           </Button>
           <Button
             variant="outline"
+            onClick={() => window.open(api.originalDocumentUrl(id), "_blank")}
+            title="Open the original PDF"
+          >
+            Original
+          </Button>
+          <Button
+            variant="outline"
             onClick={() => reindex.mutate()}
             disabled={reindex.isPending || data.status !== "ready"}
             title="Rebuild the vector index"

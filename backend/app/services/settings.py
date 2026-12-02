@@ -1,4 +1,4 @@
-"""Runtime settings: resolve the effective LLM configuration.
+"""Runtime settings: resolve the effective configuration.
 
 The environment provides the defaults; the settings row (written by the
 settings screen) overrides them.  ``llm_client`` reads its configuration from
@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from sqlmodel import Session
 
@@ -25,12 +26,13 @@ class LlmConfig:
     base_url: str
     api_key: str
     model: str
+    model_override: bool = False
     openrouter_site_url: str = ""
     openrouter_site_name: str = ""
 
     @property
     def is_local(self) -> bool:
-        return self.provider in ("local", "ollama")
+        return self.provider in ("local", "llamacpp", "ollama")
 
 
 def get_settings_row(db: Session) -> AppSettings:
@@ -41,16 +43,23 @@ def get_settings_row(db: Session) -> AppSettings:
 
     row = AppSettings(
         id=1,
-        provider="local",
+        provider="llamacpp",
         base_url=env_settings.llm_base_url,
         api_key=env_settings.llm_api_key,
         model=env_settings.llm_model,
-        model_id="",
+        model_override=False,
         auto_unload=False,
         unload_after_seconds=60,
         vector_search_enabled=True,
         embedding_model="default",
         retrieval_top_k=6,
+        extractor="docling",
+        extractor_model_path="",
+        extractor_device="auto",
+        mineru_tier="standard",
+        mineru_local=True,
+        projects_dir="",
+        documents_dir="",
     )
     db.add(row)
     db.commit()
@@ -66,6 +75,7 @@ def effective_config(db: Session) -> LlmConfig:
         base_url=row.base_url or env_settings.llm_base_url,
         api_key=row.api_key or env_settings.llm_api_key,
         model=row.model or env_settings.llm_model,
+        model_override=row.model_override,
         openrouter_site_url=env_settings.openrouter_site_url,
         openrouter_site_name=env_settings.openrouter_site_name,
     )
@@ -90,3 +100,55 @@ def save_settings(db: Session, values: dict[str, object]) -> AppSettings:
 
     llm_client.reset_client()
     return row
+
+
+def projects_root(storage_dir: Path) -> Path:
+    """Where project folders are written."""
+    row_dir = ""
+    try:
+        from app.core.db import Session as SQLModelSession
+        from app.core.db import engine
+
+        with SQLModelSession(engine) as db:
+            row_dir = get_settings_row(db).projects_dir
+    except Exception:
+        logger.debug("Could not read the projects directory setting", exc_info=True)
+
+    if row_dir:
+        path = Path(row_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return storage_dir / "projects"
+
+
+def documents_root(storage_dir: Path) -> Path:
+    """Where original PDFs are kept."""
+    row_dir = ""
+    try:
+        from app.core.db import Session as SQLModelSession
+        from app.core.db import engine
+
+        with SQLModelSession(engine) as db:
+            row_dir = get_settings_row(db).documents_dir
+    except Exception:
+        logger.debug("Could not read the documents directory setting", exc_info=True)
+
+    if row_dir:
+        path = Path(row_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return projects_root(storage_dir) / "documents"
+
+
+def extraction_config(db: Session) -> Any:
+    """The document-extraction configuration for this run."""
+    from app.services import extraction
+
+    row = get_settings_row(db)
+    return extraction.ExtractionConfig(
+        extractor=row.extractor,
+        model_path=row.extractor_model_path,
+        device=row.extractor_device,
+        mineru_tier=row.mineru_tier,
+        mineru_local=row.mineru_local,
+    )

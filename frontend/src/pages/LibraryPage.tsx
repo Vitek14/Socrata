@@ -2,11 +2,21 @@ import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
+import { Dropzone, type DroppedFile } from "@/components/Dropzone";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useShortcuts } from "@/hooks/useShortcuts";
+import { DEVICES, EXTRACTORS, MINERU_TIERS } from "./providerPresets";
+
+interface PendingUpload {
+  file: File;
+  title: string;
+  extractor: string;
+  device: string;
+  modelPath: string;
+}
 
 export function LibraryPage() {
   const queryClient = useQueryClient();
@@ -14,6 +24,13 @@ export function LibraryPage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const [pending, setPending] = useState<PendingUpload | null>(null);
+
+  const capabilities = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: api.getCapabilities,
+  });
 
   const projects = useQuery({
     queryKey: ["projects"],
@@ -25,13 +42,23 @@ export function LibraryPage() {
   });
 
   const upload = useMutation({
-    mutationFn: () => {
-      if (!selectedFile) throw new Error("No file selected");
-      return api.uploadProject(selectedFile, title.trim() || undefined);
-    },
+    mutationFn: (payload: {
+      file: File;
+      title: string;
+      extractor?: string;
+      device?: string;
+      modelPath?: string;
+    }) =>
+      api.uploadProject(payload.file, payload.title || undefined, {
+        extractor: payload.extractor,
+        device: payload.device,
+        modelPath: payload.modelPath,
+      }),
     onSuccess: async () => {
       setSelectedFile(null);
       setTitle("");
+      setAdvanced(false);
+      setPending(null);
       if (fileInput.current) fileInput.current.value = "";
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
@@ -62,6 +89,34 @@ export function LibraryPage() {
     ),
   );
 
+  const handleDrop = (dropped: DroppedFile) => {
+    setSelectedFile(dropped.file);
+    setTitle(dropped.file.name.replace(/\.pdf$/i, ""));
+    setAdvanced(dropped.advanced);
+    if (dropped.advanced) {
+      setPending({
+        file: dropped.file,
+        title: dropped.file.name.replace(/\.pdf$/i, ""),
+        extractor: capabilities.data?.default_extractor ?? "docling",
+        device: "auto",
+        modelPath: "",
+      });
+    }
+  };
+
+  const confirmAdvanced = () => {
+    if (!pending) return;
+    upload.mutate({
+      file: pending.file,
+      title: pending.title,
+      extractor: pending.extractor,
+      device: pending.device,
+      modelPath: pending.modelPath,
+    });
+  };
+
+  const devices = capabilities.data?.devices;
+
   return (
     <Layout
       title="Socrata"
@@ -72,7 +127,7 @@ export function LibraryPage() {
         </Button>
       }
     >
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-3">
           {projects.isLoading ? (
             <Spinner label="Loading projects…" />
@@ -130,6 +185,8 @@ export function LibraryPage() {
             <CardTitle>New project</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            <Dropzone onDrop={handleDrop} disabled={upload.isPending} />
+
             <div className="space-y-1.5">
               <label className="text-sm font-medium" htmlFor="pdf">
                 PDF file
@@ -140,7 +197,11 @@ export function LibraryPage() {
                 type="file"
                 accept="application/pdf,.pdf"
                 className="block w-full text-sm text-muted-foreground file:mr-3 file:rounded-md file:border file:border-input file:bg-secondary file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-secondary-foreground"
-                onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null;
+                  setSelectedFile(file);
+                  if (file) setTitle(file.name.replace(/\.pdf$/i, ""));
+                }}
               />
               <p className="text-xs text-muted-foreground">
                 Parsing runs in the background. Keep the file reasonably small (a
@@ -167,13 +228,152 @@ export function LibraryPage() {
             <Button
               className="w-full"
               disabled={!selectedFile || upload.isPending}
-              onClick={() => upload.mutate()}
+              onClick={() =>
+                upload.mutate({ file: selectedFile!, title: title.trim() })
+              }
             >
               {upload.isPending ? "Uploading…" : "Upload and parse"}
             </Button>
           </CardContent>
         </Card>
       </div>
+
+      {advanced && pending ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <Card className="w-full max-w-lg">
+            <CardHeader>
+              <CardTitle>Advanced upload</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {pending.file.name} ·{" "}
+                {(pending.file.size / (1024 * 1024)).toFixed(1)} MB
+              </p>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="adv-title">
+                  Project title
+                </label>
+                <Input
+                  id="adv-title"
+                  value={pending.title}
+                  onChange={(event) =>
+                    setPending({ ...pending, title: event.target.value })
+                  }
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="adv-extractor">
+                  Extraction model
+                </label>
+                <select
+                  id="adv-extractor"
+                  value={pending.extractor}
+                  onChange={(event) =>
+                    setPending({ ...pending, extractor: event.target.value })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {EXTRACTORS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {EXTRACTORS.find((o) => o.id === pending.extractor)?.description}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="adv-device">
+                  Inference runner
+                </label>
+                <select
+                  id="adv-device"
+                  value={pending.device}
+                  onChange={(event) =>
+                    setPending({ ...pending, device: event.target.value })
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {DEVICES.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {devices ? (
+                  <p className="text-xs text-muted-foreground">
+                    Available here: {devices.available.join(", ")}
+                    {devices.cuda_available
+                      ? ` — CUDA on ${devices.cuda_devices.join(", ") || "device"}`
+                      : ""}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="adv-model-path">
+                  Model directory (optional)
+                </label>
+                <Input
+                  id="adv-model-path"
+                  value={pending.modelPath}
+                  onChange={(event) =>
+                    setPending({ ...pending, modelPath: event.target.value })
+                  }
+                  placeholder="Leave empty to use the default cache"
+                />
+              </div>
+
+              {pending.extractor === "mineru" ? (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" htmlFor="adv-tier">
+                    MinerU tier
+                  </label>
+                  <select
+                    id="adv-tier"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                    defaultValue="standard"
+                  >
+                    {MINERU_TIERS.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {upload.isError ? (
+                <ErrorNote>{(upload.error as Error).message}</ErrorNote>
+              ) : null}
+
+              <div className="flex gap-2">
+                <Button
+                  className="flex-1"
+                  onClick={confirmAdvanced}
+                  disabled={upload.isPending}
+                >
+                  {upload.isPending ? "Uploading…" : "Confirm and upload"}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setAdvanced(false);
+                    setPending(null);
+                  }}
+                  disabled={upload.isPending}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
     </Layout>
   );
 }

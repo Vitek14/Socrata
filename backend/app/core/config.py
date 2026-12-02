@@ -27,12 +27,25 @@ class Settings(BaseSettings):
     media_dirname: str = "media"
 
     # --- LLM (OpenAI-compatible) ---------------------------------------
-    llm_base_url: str = "http://localhost:8080/v1"
+    llm_base_url: str = "http://localhost:9931/v1"
     llm_api_key: str = ""
     llm_model: str = ""
     llm_timeout: float = 300.0
     llm_max_tokens: int = 2000
     llm_temperature: float = 0.7
+
+    # --- Backend URL (for a future Tauri build) -------------------------
+    # The address the frontend uses to reach this backend.  A desktop build
+    # can point it at 127.0.0.1 instead of a Docker hostname.
+    backend_public_url: str = "http://localhost:8000"
+
+    # --- Document extraction --------------------------------------------
+    # Where the extractor's model weights live.  Empty means the library's
+    # own cache.
+    extractor_model_path: str = ""
+    extractor_device: str = "auto"
+    # MinerU lives in its own virtual environment.
+    mineru_python: str = r"G:\NEURO\mineru\.venv\Scripts\python.exe"
 
     # Optional OpenRouter attribution headers
     openrouter_site_url: str = ""

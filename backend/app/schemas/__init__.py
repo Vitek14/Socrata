@@ -160,12 +160,19 @@ class SettingsOut(BaseModel):
     base_url: str
     api_key_set: bool
     model: str
-    model_id: str
+    model_override: bool
     auto_unload: bool
     unload_after_seconds: int
     vector_search_enabled: bool
     embedding_model: str
     retrieval_top_k: int
+    extractor: str
+    extractor_model_path: str
+    extractor_device: str
+    mineru_tier: str
+    mineru_local: bool
+    projects_dir: str
+    documents_dir: str
     updated_at: dt.datetime
 
 
@@ -174,12 +181,19 @@ class SettingsUpdate(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     model: str | None = None
-    model_id: str | None = None
+    model_override: bool | None = None
     auto_unload: bool | None = None
     unload_after_seconds: int | None = Field(default=None, ge=0, le=3600)
     vector_search_enabled: bool | None = None
     embedding_model: str | None = None
     retrieval_top_k: int | None = Field(default=None, ge=1, le=32)
+    extractor: str | None = None
+    extractor_model_path: str | None = None
+    extractor_device: str | None = None
+    mineru_tier: str | None = None
+    mineru_local: bool | None = None
+    projects_dir: str | None = None
+    documents_dir: str | None = None
 
 
 ProjectDetail.model_rebuild()

@@ -12,6 +12,15 @@ export interface ProjectBrief {
   created_at: string;
 }
 
+export interface LocalModel {
+  id: string;
+  source?: string;
+  sleeping?: boolean;
+  processing?: boolean;
+  size?: number;
+  expires_at?: string;
+}
+
 export interface Chapter {
   id: number;
   project_id: number;
@@ -83,15 +92,6 @@ export interface KnowledgeGap {
   chapter_title: string | null;
 }
 
-export interface ProjectDetail extends ProjectBrief {
-  outline: { title: string; level: number; page: number }[];
-  chapters: Chapter[];
-  images: ImageAsset[];
-  plan: Plan | null;
-  sessions: ReadingSession[];
-  gaps: KnowledgeGap[];
-}
-
 export interface SocraticMessage {
   id: number;
   role: "user" | "assistant";
@@ -101,18 +101,34 @@ export interface SocraticMessage {
   created_at: string;
 }
 
+export interface ProjectDetail extends ProjectBrief {
+  outline: { title: string; level: number; page: number }[];
+  chapters: Chapter[];
+  images: ImageAsset[];
+  plan: Plan | null;
+  sessions: ReadingSession[];
+  gaps: KnowledgeGap[];
+}
+
 // --- Settings ------------------------------------------------------------
 export interface AppSettings {
   provider: string;
   base_url: string;
   api_key_set: boolean;
   model: string;
-  model_id: string;
+  model_override: boolean;
   auto_unload: boolean;
   unload_after_seconds: number;
   vector_search_enabled: boolean;
   embedding_model: string;
   retrieval_top_k: number;
+  extractor: string;
+  extractor_model_path: string;
+  extractor_device: string;
+  mineru_tier: string;
+  mineru_local: boolean;
+  projects_dir: string;
+  documents_dir: string;
   updated_at: string;
 }
 
@@ -121,41 +137,70 @@ export interface SettingsUpdate {
   base_url?: string;
   api_key?: string;
   model?: string;
-  model_id?: string;
+  model_override?: boolean;
   auto_unload?: boolean;
   unload_after_seconds?: number;
   vector_search_enabled?: boolean;
   embedding_model?: string;
   retrieval_top_k?: number;
+  extractor?: string;
+  extractor_model_path?: string;
+  extractor_device?: string;
+  mineru_tier?: string;
+  mineru_local?: boolean;
+  projects_dir?: string;
+  documents_dir?: string;
 }
 
-export interface ProviderPreset {
-  label: string;
-  base_url: string;
-  api_key_needed: string;
-  notes: string;
-}
-
-export interface CatalogueModel {
+// --- Discovery -----------------------------------------------------------
+export interface DiscoveredModel {
   id: string;
-  name: string;
-  provider: string;
-  family: string;
-  parameters: string;
-  size_hint: string;
-  context_hint: string;
-  notes: string;
-  download_url: string;
-  download_command: string;
-  cloud_id: string;
-  tags: string[];
+  source: string;
+  loaded: boolean;
+  size: number | null;
+  details: {
+    context?: number | null;
+    parameters?: string;
+    family?: string;
+    architecture?: unknown;
+    capabilities?: string[];
+  };
 }
 
-export interface LocalModel {
-  id: string;
-  source?: string;
-  sleeping?: boolean;
-  processing?: boolean;
-  size?: number;
-  expires_at?: string;
+export interface DiscoveryResult {
+  ok: boolean;
+  detail: string;
+  endpoint: string;
+  data: DiscoveredModel[];
+  configured_model?: string;
+  model_override?: boolean;
+}
+
+export interface DeviceInfo {
+  device: string;
+  available: string[];
+  cuda_available: boolean;
+  cuda_devices: string[];
+  vulkan_available: boolean;
+  torch_available: boolean;
+  detail: string;
+}
+
+export interface Capabilities {
+  devices: DeviceInfo;
+  mineru_available: boolean;
+  mineru_python: string;
+  extractors: string[];
+  default_extractor: string;
+  storage_dir: string;
+  backend_url: string;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  detail: string;
+  elapsed_ms: number;
+  provider?: string;
+  base_url?: string;
+  model?: string;
 }

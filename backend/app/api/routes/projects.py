@@ -17,6 +17,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse
 from sqlmodel import Session
 
 from app.core.config import settings
@@ -88,9 +89,16 @@ async def create_project(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
+    extractor: str | None = Form(default=None),
+    device: str | None = Form(default=None),
+    model_path: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> ProjectBrief:
-    """Upload a PDF and start parsing it in the background."""
+    """Upload a PDF and start parsing it in the background.
+
+    The optional form fields override the extraction settings for this
+    document only, which is what the advanced upload panel sends.
+    """
     filename = file.filename or "document.pdf"
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -114,16 +122,33 @@ async def create_project(
         stored_filename=f"pending-{project_stored_name(filename)}",
     )
 
-    stored = settings.upload_dir / f"project-{project.id}-{_safe_name(filename)}"
-    stored.write_bytes(payload)
-    project.stored_filename = stored.name
+    from app.services import project_files
+    from app.services.ingest import ingest_project
+
+    # Keep the original in the project's own folder so it can be viewed later.
+    uploads = settings.upload_dir / f"project-{project.id}-{_safe_name(filename)}"
+    uploads.write_bytes(payload)
+    project.stored_filename = uploads.name
     db.add(project)
     db.commit()
 
-    from app.services.ingest import ingest_project
+    original = project_files.store_original(project.id, uploads, filename)
+
+    # Per-document extraction overrides, if the advanced panel supplied them.
+    overrides: dict[str, object] = {}
+    if extractor:
+        overrides["extractor"] = extractor
+    if device:
+        overrides["extractor_device"] = device
+    if model_path is not None:
+        overrides["extractor_model_path"] = model_path
+    if overrides:
+        from app.services import settings as settings_service
+
+        settings_service.save_settings(db, overrides)
 
     # Parsing runs in the background so the upload response returns immediately.
-    background_tasks.add_task(ingest_project, project.id, stored)
+    background_tasks.add_task(ingest_project, project.id, original)
     db.refresh(project)
     return ProjectBrief.model_validate(project)
 
@@ -227,6 +252,43 @@ def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
         upload.unlink(missing_ok=True)
     db.delete(project)
     db.commit()
+
+
+@router.get("/{project_id}/document")
+def download_original(project_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    """The original PDF, for viewing next to the extracted text."""
+    project = _project_or_404(db, project_id)
+    from app.services import project_files
+
+    original = project_files.project_dir(project_id) / "document.pdf"
+    if not original.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="The original document is no longer on disk.",
+        )
+    return FileResponse(
+        original,
+        media_type="application/pdf",
+        filename=f"{project.title or 'document'}.pdf",
+    )
+
+
+@router.get("/{project_id}/text")
+def download_text(project_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    """The extracted text, as Markdown."""
+    project = _project_or_404(db, project_id)
+    from app.services import project_files
+
+    extracted = project_files.project_text_dir(project_id) / "document.md"
+    if not extracted.exists():
+        raise HTTPException(
+            status_code=404, detail="The extracted text is no longer on disk."
+        )
+    return FileResponse(
+        extracted,
+        media_type="text/markdown",
+        filename=f"{project.title or 'document'}.md",
+    )
 
 
 @router.post("/{project_id}/reindex")
