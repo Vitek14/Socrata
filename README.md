@@ -62,23 +62,17 @@ No provider-specific logic exists anywhere else in the codebase.
 
 ### Running a local llama.cpp server
 
-Any llama.cpp build that speaks the OpenAI API works. A helper script is
-included:
-
-```powershell
-# Windows
-.\scripts\start-llama-server.ps1 -Model "G:\models\qwen2.5-7b-instruct-q4_k_m.gguf"
-```
-
-```bash
-# Linux / macOS
-./scripts/start-llama-server.sh /path/to/model.gguf
-```
-
-Or run it directly:
+Any llama.cpp build that speaks the OpenAI API works. Start it directly:
 
 ```bash
 llama-server -m ./models/qwen2.5-7b-instruct-q4_k_m.gguf --port 8080 --host 0.0.0.0
+```
+
+Or use the router, which serves several models from one preset and loads
+them on demand:
+
+```bash
+llama-server --models-preset preset.json --port 9931
 ```
 
 Verify:
@@ -136,6 +130,45 @@ blocks are formatted rather than shown raw.
 **Zen mode** strips the interface down to the text: no navigation, no side
 panel, a single centred column. Press *Zen mode* in the reading view, and
 `Esc` to leave it.
+
+---
+
+## Desktop app
+
+The same React frontend ships as a desktop application, built with
+[Tauri](https://tauri.app). The shell starts the backend as a sidecar and
+points the frontend at it, so the app works without Docker or a manually
+started server.
+
+**Requirements:** Rust (1.77 or newer), Node 20+, and the platform build
+tools (on Ubuntu: `libwebkit2gtk-4.1-dev`, `build-essential`, `curl`,
+`wget`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`,
+`librsvg2-dev`).
+
+**Development** — the backend runs separately, so the shell reuses it:
+
+```bash
+cd backend && uvicorn app.main:app --port 8765   # terminal 1
+cd frontend && npm run tauri dev                 # terminal 2
+```
+
+**Build an installer:**
+
+```bash
+cd frontend
+npm run tauri build
+```
+
+The bundles land in `frontend/src-tauri/target/release/bundle/` — `.msi` and
+an NSIS `.exe` on Windows, `.deb` and an `.AppImage` on Linux.
+
+The backend executable is picked up as a sidecar. If it is not found next to
+the app, Socrata prints a note and expects the backend to be started
+separately; the **Backend address** field in Settings then points it at the
+right place.
+
+> The desktop build talks to the backend over plain HTTP on `127.0.0.1:8765`.
+> That is loopback-only and never leaves the machine.
 
 ---
 
@@ -230,7 +263,7 @@ npm run dev        # http://localhost:5173, proxies /api and /media to :8000
 
 ```bash
 # terminal 1 — the LLM
-G:\NEURO\llama-cpp\start.bat
+llama-server --models-preset preset.json
 
 # terminal 2 — the backend
 cd backend && uvicorn app.main:app --reload --port 8000
@@ -326,9 +359,10 @@ Vulkan: no
 otherwise. The same resolution happens at extraction time, so a runner that
 turns out to be unavailable falls back rather than failing.
 
-MinerU runs outside the backend process, in `G:\NEURO\mineru\.venv`. It only
-works when the backend runs natively — the settings screen says so when it
-cannot be reached.
+MinerU runs outside the backend process, in its own virtual environment. Point
+`MINERU_PYTHON` at that environment's `python.exe` (or leave it empty and
+Socrata searches the PATH). It only works when the backend runs natively —
+the settings screen says so when it cannot be reached.
 
 ### Per-document settings
 
@@ -363,11 +397,12 @@ Start the router with the preset file, which lists the models and loads them
 on demand:
 
 ```bat
-G:\NEURO\llama-cpp\start.bat
+llama-server --models-preset preset.json
 ```
 
 It listens on **:9931** and serves the OpenAI-compatible API at
-`http://127.0.0.1:9931/v1`.
+`http://127.0.0.1:9931/v1`. The preset file lists the models the router
+offers and loads them on demand.
 
 ---
 
@@ -504,9 +539,9 @@ See `backend/tests/README.md` for details.
   otherwise the document is split into even page ranges. Fine for papers and
   short chapters.
 * **Single user.** No authentication; the app assumes a single local user.
-* **No Tauri.** The frontend is a pure SPA talking to the backend over
-  HTTP/SSE, so it can be wrapped in a Tauri webview later without backend
-  changes.
+* **The desktop build is new.** The Tauri shell starts the backend as a
+  sidecar, but the sidecar is not bundled with the installer yet — point the
+  app at a running backend through **Backend address** until it is.
 * **Reasoning models.** Models such as Nemotron or DeepSeek-R1 emit a chain of
   thought in a separate `reasoning_content` field. The client keeps that
   separate from the answer, so the tutor's reasoning never reaches the

@@ -1,0 +1,6 @@
+# Rust build output
+/target
+/gen/schemas
+
+# The frontend build lives one level up
+/dist

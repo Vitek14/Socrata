@@ -42,23 +42,11 @@ export function Introduction() {
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-2xl">
         <div className="mb-5 flex flex-col items-center text-center">
-          {/* Placeholder for the app icon. */}
-          <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-dashed border-border bg-muted/40">
-            <svg
-              viewBox="0 0 24 24"
-              className="h-10 w-10 text-muted-foreground/60"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
+          <img
+            src="/socrata.png"
+            alt=""
+            className="mb-4 h-20 w-20 rounded-2xl"
+          />
 
           <h2
             id="socrata-intro-title"

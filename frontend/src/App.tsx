@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { ProjectPage } from "@/pages/ProjectPage";
@@ -7,10 +8,21 @@ import { SocraticPage } from "@/pages/SocraticPage";
 import { GapsPage } from "@/pages/GapsPage";
 import { Introduction } from "@/components/Introduction";
 import { useGlobalShortcuts } from "@/hooks/useShortcuts";
+import { useBackendStore } from "@/stores/backend";
+import { desktopBackendUrl } from "@/lib/desktop";
 
 export default function App() {
   // Navigation shortcuts are available on every screen.
   useGlobalShortcuts();
+
+  // In the desktop app the backend is a separate process on this machine.
+  // A stored address wins, so a user can point the app elsewhere.
+  useEffect(() => {
+    if (useBackendStore.getState().baseUrl) return;
+    void desktopBackendUrl().then((url) => {
+      if (url) useBackendStore.getState().setBaseUrl(url);
+    });
+  }, []);
 
   return (
     <>
