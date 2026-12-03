@@ -1,0 +1,75 @@
+# Build the Socrata AppImage on Linux.
+#
+# The AppImage has to be built on Linux — it cannot be cross-compiled.
+# This does the whole thing in a container: the backend is compiled with
+# PyInstaller, and the Tauri installer is built around it.
+#
+#   docker build -f frontend/Dockerfile.appimage -t socrata-appimage .
+#   docker create --name socrata-build socrata-appimage
+#   docker cp socrata-build:/out/bundle frontend/src-tauri/target/release/
+#   docker rm socrata-build
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+# The build tools Tauri and PyInstaller need.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        curl \
+        wget \
+        file \
+        git \
+        libwebkit2gtk-4.1-dev \
+        libappindicator3-dev \
+        librsvg2-dev \
+        libxdo-dev \
+        libssl-dev \
+        libfuse2 \
+        patchelf \
+        python3 \
+        python3-dev \
+        python3-venv \
+        ca-certificates \
+        desktop-file-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Rust.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --default-toolchain stable \
+    && rustc --version
+
+# Node.
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && node --version
+
+WORKDIR /work
+
+# The backend, compiled into a single binary.
+COPY backend/requirements.txt backend/requirements.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --upgrade pip \
+    && /opt/venv/bin/pip install -r backend/requirements.txt pyinstaller
+
+COPY backend/ backend/
+RUN /opt/venv/bin/python -m PyInstaller backend/socrata.spec \
+        --noconfirm --clean \
+        --distpath backend/dist \
+        --workpath backend/build
+
+# The frontend and the installer.
+COPY frontend/ frontend/
+WORKDIR /work/frontend
+RUN npm ci
+RUN npm run prepare:backend
+RUN npm run tauri:build -- --bundles appimage
+
+# The result.
+RUN mkdir -p /out/bundle \
+    && cp -r src-tauri/target/release/bundle/appimage/* /out/bundle/
+
+CMD ["ls", "-la", "/out/bundle"]

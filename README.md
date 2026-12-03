@@ -202,15 +202,15 @@ install:
 
 | Build | For | Size |
 | --- | --- | --- |
-| **CPU only** | Everyone. The extraction runs slower. | ~200 MB |
+| **CPU only** | Everyone. The extraction runs slower. | ~465 MB |
 | **CUDA 12.6** | NVIDIA drivers from 560 onwards. | ~3 GB |
 | **CUDA 12.4** | NVIDIA drivers from 550 to 559. | ~3 GB |
 | **CUDA 12.1** | NVIDIA drivers from 525 to 549. | ~3 GB |
 
-They are installed with pip into the app's own folder — `runtime/`
-next to the app — so nothing is installed system-wide, and nothing lands
-on the C: drive or in your home directory. Restart the app afterwards and
-the libraries are picked up.
+The wheels are fetched and unpacked into the app's own folder —
+`runtime/` next to the app — so nothing is installed system-wide, and
+nothing lands on the C: drive or in your home directory. Restart the app
+afterwards and the libraries are picked up.
 
 > The CUDA version has to match your driver. If the app cannot see a GPU
 > after the install, choose a different build, or the CPU one.
@@ -240,6 +240,9 @@ npm ci
 npm run tauri:build
 ```
 
+The first step produces `backend/dist/socrata-backend/`, about 530 MB.
+The second picks it up and puts it in the bundle.
+
 The bundles land in `frontend/src-tauri/target/release/bundle/`:
 
 | Platform | Files |
@@ -263,8 +266,26 @@ To build for another target, add `--target`:
 npm run tauri:build -- --target aarch64-unknown-linux-gnu
 ```
 
-The AppImage is built on Linux — it cannot be cross-compiled from
-Windows or macOS.
+### The AppImage
+
+The AppImage has to be built on Linux — it cannot be cross-compiled from
+Windows or macOS. On a Linux machine the command above is enough:
+
+```bash
+cd frontend && npm run tauri:build -- --bundles appimage
+```
+
+To build it from any machine, use the container image, which does the
+whole thing — the backend, the frontend and the installer:
+
+```bash
+docker build -f frontend/Dockerfile.appimage -t socrata-appimage .
+docker create --name socrata-build socrata-appimage
+docker cp socrata-build:/out/bundle frontend/src-tauri/target/release/
+docker rm socrata-build
+```
+
+The result is `frontend/src-tauri/target/release/bundle/appimage/`.
 
 **How the backend is bundled.** `frontend/scripts/prepare-backend.mjs`
 stages the backend into `frontend/.tauri-backend`: the compiled binary

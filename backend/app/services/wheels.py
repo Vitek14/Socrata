@@ -19,6 +19,7 @@ import email.parser
 import io
 import logging
 import re
+import sys
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -27,8 +28,10 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
-# The Python version the wheels have to match.
-PYTHON_TAG = "cp312"
+# The Python version the wheels have to match.  It follows the
+# interpreter the app is running on, so the same build works on
+# whichever Python it was compiled with.
+PYTHON_TAG = f"cp{sys.version_info.major}{sys.version_info.minor}"
 
 
 def _platform_tags() -> tuple[str, ...]:
