@@ -1,0 +1,37 @@
+# The build only needs the backend's source and the frontend's source.
+#
+# Docker's ignore patterns do not match across a path separator in every
+# version, so the paths that are large are named one by one.
+
+.git
+.github
+.gitignore
+.dockerignore
+
+backend/.venv
+backend/build
+backend/dist
+backend/storage
+backend/**/__pycache__
+backend/*.db
+
+frontend/node_modules
+frontend/dist
+frontend/.tauri-backend
+frontend/src-tauri/target
+frontend/src-tauri/gen
+frontend/**/__pycache__
+
+media
+ollama-dist
+.ollama-models
+
+.env
+.env.local
+.env.*.local
+.idea
+.vscode
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo
