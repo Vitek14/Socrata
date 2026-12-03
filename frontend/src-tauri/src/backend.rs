@@ -1,16 +1,13 @@
 // Finding and starting the backend.
 //
 // The backend is a Python application, so the desktop shell has to run it
-// with a Python that can import its dependencies.  Three places are tried,
-// in order:
-//
-// 1. A `python` on the PATH.
-// 2. The bundled backend folder, using the Python the bundle was built with.
-// 3. The interpreter the app was configured with, in Settings.
+// with a Python that can import its dependencies.  The interpreters on the
+// PATH are tried in turn; the first one that can import the backend's
+// requirements wins.
 //
 // The backend source is bundled as a resource, so a user who installed
-// Socrata with the Python dependencies gets a working app without a
-// separate install.
+// Socrata's Python dependencies gets a working app without a separate
+// install.
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -59,23 +56,33 @@ fn bundled_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
         .filter(|path| path.is_dir())
 }
 
-/// A Python interpreter that can be used to run the backend.
-fn find_python(app: &tauri::AppHandle) -> Option<PathBuf> {
-    // A Python on the PATH.
-    if let Some(found) = which("python") {
-        return Some(found);
-    }
-    if let Some(found) = which("python3") {
-        return Some(found);
-    }
+/// A Python that can import the backend's dependencies.
+///
+/// On Windows the Microsoft Store leaves a `python.exe` on the PATH that
+/// opens the store instead of running Python, so the interpreter has to be
+/// asked whether it works.
+fn find_python() -> Option<PathBuf> {
+    for name in ["python", "python3", "py"] {
+        let Some(path) = which(name) else {
+            continue;
+        };
 
-    // The Python the bundle was built with, next to the backend folder.
-    if let Some(directory) = bundled_dir(app) {
-        for candidate in ["python.exe", "python3.exe", "bin/python"] {
-            let path = directory.join(candidate);
-            if path.exists() {
-                return Some(path);
-            }
+        // `py` needs the version flag; the others must not have it.
+        let probe = if name == "py" {
+            vec!["-3", "-c", "import fastapi, uvicorn"]
+        } else {
+            vec!["-c", "import fastapi, uvicorn"]
+        };
+
+        if Command::new(&path)
+            .args(&probe)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+        {
+            return Some(path);
         }
     }
 
@@ -100,10 +107,11 @@ pub fn start(app: &tauri::AppHandle) {
         return;
     };
 
-    let Some(python) = find_python(app) else {
+    let Some(python) = find_python() else {
         eprintln!(
-            "no Python was found; install Python 3.12 or point Socrata at a \
-             running backend in Settings"
+            "no Python with the backend's dependencies was found; install \
+             them with `pip install -r requirements.txt`, or point Socrata \
+             at a running backend in Settings"
         );
         return;
     };
@@ -121,7 +129,12 @@ pub fn start(app: &tauri::AppHandle) {
     match command.spawn() {
         Ok(child) => {
             *app.state::<Backend>().child.lock().unwrap() = Some(child);
-            wait_for_port(BACKEND_PORT);
+            if !wait_for_port(BACKEND_PORT) {
+                eprintln!(
+                    "the backend did not answer on port {BACKEND_PORT}; start \
+                     it separately and point Socrata at it in Settings"
+                );
+            }
         }
         Err(error) => eprintln!("the backend could not be started: {error}"),
     }
@@ -137,13 +150,14 @@ pub fn port_is_open(port: u16) -> bool {
 }
 
 /// Wait for the backend to bind its port.
-fn wait_for_port(port: u16) {
+fn wait_for_port(port: u16) -> bool {
     for _ in 0..75 {
         if port_is_open(port) {
-            return;
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    false
 }
 
 /// The path of a file inside the bundle, for diagnostics.
