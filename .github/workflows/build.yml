@@ -31,6 +31,7 @@ jobs:
           python tests/test_app_boot.py
           python tests/test_socratic_markers.py
           python tests/test_vectorstore.py
+          python tests/test_wheels.py
 
   frontend:
     name: Frontend
