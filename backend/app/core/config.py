@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     media_dirname: str = "media"
 
     # --- LLM (OpenAI-compatible) ---------------------------------------
+    # The llama.cpp router's default port.  Point this at whatever your
+    # provider exposes.
     llm_base_url: str = "http://localhost:9931/v1"
     llm_api_key: str = ""
     llm_model: str = ""
@@ -46,8 +48,10 @@ class Settings(BaseSettings):
     # own cache.
     extractor_model_path: str = ""
     extractor_device: str = "auto"
-    # MinerU lives in its own virtual environment.
-    mineru_python: str = r"G:\NEURO\mineru\.venv\Scripts\python.exe"
+    # MinerU lives in its own virtual environment.  Point this at the
+    # python.exe of that environment, or leave it empty to look for it on
+    # the PATH.
+    mineru_python: str = ""
     mineru_tier: str = "standard"
 
     # Optional OpenRouter attribution headers

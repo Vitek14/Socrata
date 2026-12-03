@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
@@ -13,6 +14,8 @@ from app.schemas import SettingsOut, SettingsUpdate
 from app.services import llm_client
 from app.services import providers
 from app.services import settings as settings_service
+from app.services import extraction as extraction_service
+from app.services import extractor_info
 from app.services.extraction import detect_devices, mineru_available
 from app.services.model_manager import list_local_models, unload_local_model
 
@@ -62,7 +65,7 @@ def update_settings(
 def capabilities() -> dict[str, object]:
     """What this machine can actually do."""
     devices = detect_devices()
-    mineru_python = env_settings.mineru_python
+    mineru_python = env_settings.mineru_python or extraction_service.default_mineru_python()
     mineru_ok = mineru_available(mineru_python)
     return {
         "devices": devices.as_dict(),
@@ -79,6 +82,12 @@ def capabilities() -> dict[str, object]:
         ),
         "extractors": ["docling", "mineru"],
         "default_extractor": "docling",
+        "extractor_info": [
+            info.as_dict()
+            for info in extractor_info.all_extractors(
+                env_settings.extractor_model_path, mineru_python
+            )
+        ],
         "storage_dir": str(env_settings.storage_dir),
         "backend_url": str(env_settings.backend_public_url),
     }
@@ -128,7 +137,8 @@ def test_connection(payload: dict, db: Session = Depends(get_db)) -> dict[str, o
     model = str(payload.get("model") or config.model)
 
     if provider == "ollama_cloud":
-        base_url = "https://ollama.com/api/v1"
+        # The hosted service speaks the OpenAI-compatible API at /v1.
+        base_url = providers.PROVIDER_BASE_URLS["ollama_cloud"]
 
     # Use the values under test rather than the stored ones.
     from app.services import settings as settings_module
@@ -208,6 +218,47 @@ def browse(
         "parent": parent,
         "directories": directories,
         "files": files,
+    }
+
+
+@router.post("/extractor/download")
+def download_extractor_models(payload: dict) -> dict[str, object]:
+    """Fetch an extractor's models now, instead of waiting for the first run.
+
+    The models go into the extractor's own cache, or into the directory set
+    as the model path.
+    """
+    from app.services import extractor_info
+
+    extractor = str(payload.get("extractor") or "docling")
+    model_path = str(payload.get("model_path") or "")
+
+    if extractor == "mineru":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "MinerU downloads its own models when it runs. Start a parse "
+                "with MinerU selected and the weights will be fetched."
+            ),
+        )
+
+    target = Path(model_path) if model_path else extractor_info.docling_cache_dir()
+    target.mkdir(parents=True, exist_ok=True)
+
+    try:
+        from docling.models.layout_model import LayoutModel
+
+        downloaded = LayoutModel.download_models(target, progress=False)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Could not fetch the models: {exc}"
+        ) from exc
+
+    return {
+        "ok": True,
+        "extractor": extractor,
+        "path": str(downloaded),
+        "detail": f"The models are in {downloaded}.",
     }
 
 

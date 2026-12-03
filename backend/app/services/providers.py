@@ -18,6 +18,32 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+# Where each provider lives.  The chat endpoints are OpenAI-compatible, so the
+# base URL stops at /v1 and the client appends /chat/completions.
+PROVIDER_BASE_URLS = {
+    "llamacpp": "http://127.0.0.1:9931/v1",
+    "ollama": "http://127.0.0.1:11434/v1",
+    "ollama_cloud": "https://ollama.com/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+}
+
+# Where the model list lives.  This is not the OpenAI-compatible base.
+PROVIDER_MODEL_LIST_URLS = {
+    "ollama": "{root}/api/tags",
+    "ollama_cloud": "https://ollama.com/api/tags",
+    "llamacpp": "{root}/models",
+}
+
+
+def provider_base_url(provider: str, configured: str = "") -> str:
+    """The chat base URL for a provider.
+
+    A configured URL always wins; the built-in value is only the default.
+    """
+    if configured:
+        return configured
+    return PROVIDER_BASE_URLS.get(provider, PROVIDER_BASE_URLS["llamacpp"])
+
 
 @dataclass
 class DiscoveredModel:
@@ -51,7 +77,7 @@ def _base(base_url: str) -> str:
 
 def discover_models(
     provider: str,
-    base_url: str,
+    base_url: str = "",
     api_key: str = "",
     timeout: float = 30.0,
 ) -> DiscoveryResult:
@@ -59,8 +85,12 @@ def discover_models(
     if provider == "ollama_cloud":
         return _discover_ollama_cloud(api_key, timeout)
     if provider == "ollama":
-        return _discover_ollama(base_url, timeout)
-    return _discover_llamacpp(base_url, timeout)
+        return _discover_ollama(
+            provider_base_url(provider, base_url), timeout
+        )
+    return _discover_llamacpp(
+        provider_base_url(provider, base_url), timeout
+    )
 
 
 def _discover_llamacpp(base_url: str, timeout: float) -> DiscoveryResult:

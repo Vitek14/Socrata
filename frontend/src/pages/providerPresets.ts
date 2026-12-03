@@ -21,7 +21,7 @@ export const PROVIDERS: ProviderPreset[] = [
       "A llama.cpp server started with --models-preset. It can list the models it has, and loads them on demand.",
     discoverable: true,
     downloadHint:
-      "Start it with G:\\NEURO\\llama-cpp\\start.bat, then press Retrieve models.",
+      "Start a llama.cpp server that has models loaded (llama-server --models-preset <file>), then press Retrieve models.",
   },
   {
     id: "ollama",
@@ -35,7 +35,7 @@ export const PROVIDERS: ProviderPreset[] = [
   {
     id: "ollama_cloud",
     label: "Ollama (cloud)",
-    baseUrl: "https://ollama.com/api/v1",
+    baseUrl: "https://ollama.com/v1",
     apiKeyNeeded: "maybe",
     notes:
       "The hosted Ollama service. Needs an API key for private models; the public catalogue can be listed without one.",

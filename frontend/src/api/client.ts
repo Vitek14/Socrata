@@ -202,6 +202,12 @@ export const api = {
 
   getLocalModels: () => request<{ data: LocalModel[] }>("/api/settings/local-models"),
 
+  downloadExtractorModels: (extractor: string, modelPath?: string) =>
+    request<{ ok: boolean; extractor: string; path: string; detail: string }>(
+      "/api/settings/extractor/download",
+      { method: "POST", body: JSON.stringify({ extractor, model_path: modelPath }) },
+    ),
+
   unloadLocalModel: () =>
     request<{ ok: boolean; detail: string; provider?: string }>(
       "/api/settings/unload",

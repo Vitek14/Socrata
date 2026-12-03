@@ -14,12 +14,10 @@ CPU.  The resolution is reported so the UI can show what will really be used.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,7 +27,26 @@ logger = logging.getLogger(__name__)
 EXTRACTORS = ("docling", "mineru")
 DEVICES = ("auto", "cpu", "cuda", "vulkan")
 
-DEFAULT_MINERU_PYTHON = r"G:\NEURO\mineru\.venv\Scripts\python.exe"
+
+def default_mineru_python() -> str:
+    """Find MinerU's own Python, if it is installed.
+
+    MinerU lives in a separate virtual environment, so it cannot be imported
+    directly.  ``MINERU_PYTHON`` points at it; otherwise the usual names are
+    tried, and the PATH is searched.
+    """
+    configured = os.environ.get("MINERU_PYTHON", "").strip()
+    if configured:
+        return configured
+
+    import shutil
+
+    for name in ("mineru", "python"):
+        found = shutil.which(name)
+        if found and "mineru" in found.lower():
+            return found
+
+    return ""
 
 
 @dataclass
@@ -63,7 +80,7 @@ class ExtractionConfig:
     device: str = "auto"
     mineru_tier: str = "standard"
     mineru_local: bool = True
-    mineru_python: str = DEFAULT_MINERU_PYTHON
+    mineru_python: str = ""
 
 
 # --------------------------------------------------------------------------
@@ -98,16 +115,41 @@ def detect_devices() -> DeviceInfo:
 
 
 def _vulkan_available() -> bool:
-    """Look for a Vulkan loader next to the llama.cpp build."""
-    candidates = [
-        Path(os.environ.get("LLAMA_CPP_DIR", r"G:\NEURO\llama-cpp")),
-        Path(r"G:\NEURO\llama-cpp"),
-    ]
+    """Look for a Vulkan loader.
+
+    Vulkan is only reachable through llama.cpp, so the check looks at the
+    llama.cpp build directory.  ``LLAMA_CPP_DIR`` points at it; otherwise the
+    usual names are tried.
+    """
+    candidates: list[Path] = []
+
+    configured = os.environ.get("LLAMA_CPP_DIR", "").strip()
+    if configured:
+        candidates.append(Path(configured))
+
+    for name in ("llama.cpp", "llama-cpp"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found).parent)
+
+    candidates.extend(
+        [
+            Path.cwd() / "llama.cpp",
+            Path.home() / "llama.cpp",
+            Path("/usr/local/lib"),
+            Path("/usr/lib"),
+        ]
+    )
+
     for directory in candidates:
-        if (directory / "vulkan-1.dll").exists():
-            return True
-        if (directory / "ggml-vulkan.dll").exists():
-            return True
+        try:
+            if not directory.exists():
+                continue
+            for pattern in ("vulkan-1.dll", "libvulkan.so*", "vulkan-1.so*"):
+                if list(directory.glob(pattern)):
+                    return True
+        except OSError:
+            continue
     return False
 
 
@@ -272,7 +314,12 @@ def _extract_mineru(
     pdf_path: Path, config: ExtractionConfig, media_dir: Path
 ) -> ExtractionResult:
     """Run MinerU in its own virtual environment."""
-    python = config.mineru_python or DEFAULT_MINERU_PYTHON
+    python = config.mineru_python or default_mineru_python()
+    if not python:
+        raise RuntimeError(
+            "MinerU was not found. Set MINERU_PYTHON to the python.exe of "
+            "MinerU's own environment, or install it and try again."
+        )
     if not Path(python).exists():
         raise RuntimeError(f"MinerU's Python was not found at {python}")
 
@@ -374,6 +421,6 @@ def _outline_from_markdown(markdown: str) -> list[dict[str, Any]]:
     return outline
 
 
-def mineru_available(python: str = DEFAULT_MINERU_PYTHON) -> bool:
+def mineru_available(python: str = "") -> bool:
     """Whether MinerU's own environment can be reached from here."""
-    return Path(python).exists()
+    return bool(python) and Path(python).exists()

@@ -114,6 +114,19 @@ export function SettingsPage() {
     onError: (error) => setDiscoverNote((error as Error).message),
   });
 
+  const downloadModels = useMutation({
+    mutationFn: (extractor: string) =>
+      api.downloadExtractorModels(
+        extractor,
+        draft.extractor_model_path ??
+          settings.data?.extractor_model_path ??
+          "",
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["capabilities"] });
+    },
+  });
+
   const value = <K extends keyof SettingsUpdate>(
     key: K,
     fallback: NonNullable<SettingsUpdate[K]>,
@@ -495,6 +508,86 @@ export function SettingsPage() {
                   </select>
                 </div>
               ) : null}
+
+              {/* Where the models are, and how to get them. */}
+              <div className="space-y-2 border-t border-border pt-4">
+                <p className="text-sm font-medium">Models</p>
+                {(capabilities.data?.extractor_info ?? []).map((info) => (
+                  <div
+                    key={info.extractor}
+                    className="rounded-md border border-border px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium">{info.label}</span>
+                      <span
+                        className={
+                          info.models_present
+                            ? "text-emerald-700"
+                            : "text-amber-700"
+                        }
+                      >
+                        {info.models_present
+                          ? "Models ready"
+                          : info.installed
+                            ? "Not downloaded"
+                            : "Not installed"}
+                      </span>
+                    </div>
+                    <p className="mt-1 break-all text-muted-foreground">
+                      {info.model_path || info.cache_dir}
+                    </p>
+                    {info.detail ? (
+                      <p className="mt-1 text-muted-foreground">{info.detail}</p>
+                    ) : null}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      {!info.models_present && info.extractor === "docling" ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => downloadModels.mutate(info.extractor)}
+                          disabled={downloadModels.isPending}
+                        >
+                          {downloadModels.isPending &&
+                          downloadModels.variables === info.extractor
+                            ? "Downloading…"
+                            : "Download models"}
+                        </Button>
+                      ) : null}
+                      <a
+                        href={info.homepage}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary underline underline-offset-2"
+                      >
+                        Install guide
+                      </a>
+                      <a
+                        href={info.models_page}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary underline underline-offset-2"
+                      >
+                        Model weights
+                      </a>
+                    </div>
+                    <p className="mt-1 text-muted-foreground">
+                      <code className="font-mono">{info.install}</code>
+                    </p>
+                  </div>
+                ))}
+                {downloadModels.isSuccess ? (
+                  <p className="text-emerald-700">{downloadModels.data.detail}</p>
+                ) : null}
+                {downloadModels.isError ? (
+                  <p className="text-red-600">
+                    {(downloadModels.error as Error).message}
+                  </p>
+                ) : null}
+                <p className="text-muted-foreground">
+                  Use <strong>Model directory</strong> above to point an
+                  extractor at models you already have.
+                </p>
+              </div>
             </CardContent>
           </Card>
 

@@ -186,6 +186,21 @@ export interface DeviceInfo {
   detail: string;
 }
 
+export interface ExtractorInfo {
+  extractor: string;
+  label: string;
+  installed: boolean;
+  model_path: string;
+  model_path_exists: boolean;
+  cache_dir: string;
+  models_present: boolean;
+  detail: string;
+  install: string;
+  homepage: string;
+  models_page: string;
+  note: string;
+}
+
 export interface Capabilities {
   devices: DeviceInfo;
   mineru_available: boolean;
@@ -193,6 +208,7 @@ export interface Capabilities {
   mineru_detail?: string;
   extractors: string[];
   default_extractor: string;
+  extractor_info?: ExtractorInfo[];
   storage_dir: string;
   backend_url: string;
 }
