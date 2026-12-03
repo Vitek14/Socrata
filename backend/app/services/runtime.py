@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -359,7 +358,7 @@ def install(
     ]
 
     try:
-        reason = _run_pip(build, target, requirements, report)
+        reason = _run_install(build, target, requirements, report)
     except Exception as error:
         logger.exception("the install failed")
         return {
@@ -392,53 +391,35 @@ def install(
     }
 
 
-def _run_pip(
+def _run_install(
     build: RuntimeBuild,
     target: Path,
     requirements: list[str],
     report: Callable[[str], None],
 ) -> str:
-    """Install the wheels with pip.
+    """Install the wheels.
 
-    pip is called in the running process, because a frozen build has no
-    Python interpreter to start it with.  An empty return means it
-    worked; anything else is the reason it did not.
+    The wheels are fetched directly rather than through pip, because a
+    frozen build has no interpreter to start pip with.  An empty return
+    means it worked; anything else is the reason it did not.
     """
-    from pip._internal.cli.main import main as pip_main
+    from app.services import wheels
 
-    arguments = [
-        "install",
-        "--upgrade",
-        "--no-input",
-        "--disable-pip-version-check",
-        "--no-warn-script-location",
-        "--target",
-        str(target),
-        "--index-url",
-        build.index,
-        "--extra-index-url",
-        "https://pypi.org/simple",
-        *requirements,
-    ]
+    packages = []
+    for requirement in requirements:
+        name, _, version = requirement.partition("==")
+        packages.append((name.strip(), version.strip() or None))
 
-    # pip writes to the console; keep it out of the way, but hold on to
-    # it so a failure can explain itself.
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        code = pip_main(arguments)
+    indexes = [build.index, "https://pypi.org/simple"]
 
-    if code == 0:
-        return ""
+    try:
+        installed = wheels.install(packages, indexes, target, report)
+    except Exception as error:
+        logger.exception("the install failed")
+        return str(error)
 
-    lines = [line for line in output.getvalue().splitlines() if line.strip()]
-    reason = "\n".join(lines[-8:]) if lines else "no output"
-
-    return (
-        f"pip exited with {code}.\n{reason}\n\n"
-        f"You can install the libraries by hand with:\n"
-        f"pip install --target {target} "
-        f"--index-url {build.index} {' '.join(requirements)}"
-    )
+    logger.info("installed %s", ", ".join(installed))
+    return ""
 
 
 def _remove_unneeded(target: Path) -> None:

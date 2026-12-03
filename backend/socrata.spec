@@ -63,10 +63,15 @@ HIDDEN_IMPORTS = [
     "fitz",
     "cv2",
     "numpy",
-    # pip, so the extraction libraries can be installed at runtime.
-    "pip",
-    "pip._internal",
-    "pip._vendor",
+    # certifi carries the certificate bundle for the package indexes.
+    "certifi",
+    # packaging reads the requirement markers in the wheel metadata.
+    "packaging",
+    "packaging.requirements",
+    "packaging.markers",
+    "packaging.specifiers",
+    "packaging.version",
+    "packaging.utils",
 ]
 
 # Everything that pulls in the GPU.  These are installed at runtime.
@@ -109,6 +114,7 @@ for package in (
     "pymupdf",
     "rapidocr_onnxruntime",
     "cv2",
+    "certifi",
 ):
     try:
         DATAS += collect_data_files(package)
