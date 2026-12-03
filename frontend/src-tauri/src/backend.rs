@@ -1,21 +1,27 @@
 // Finding and starting the backend.
 //
-// The backend is a Python application, so the desktop shell has to run it
-// with a Python that can import its dependencies.  The interpreters on the
-// PATH are tried in turn; the first one that can import the backend's
-// requirements wins.
+// The backend is shipped in one of two forms:
 //
-// The backend source is bundled as a resource, so a user who installed
-// Socrata's Python dependencies gets a working app without a separate
-// install.
+// 1. A compiled binary, built with PyInstaller.  This is what the
+//    installer carries, and it needs nothing from the system.
+// 2. The Python source, for a development build.
+//
+// If neither is there, the user is told to point Socrata at a backend they
+// started themselves.
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use tauri::Manager;
 
-/// Where the bundled backend source lives.
+/// Where the bundled backend lives.
 const BUNDLED_BACKEND: &str = "backend";
+
+/// The name of the compiled backend, per platform.
+#[cfg(target_os = "windows")]
+const SIDECAR_NAME: &str = "socrata-backend.exe";
+#[cfg(not(target_os = "windows"))]
+const SIDECAR_NAME: &str = "socrata-backend";
 
 /// The port the backend listens on.
 pub const BACKEND_PORT: u16 = 8765;
@@ -48,12 +54,23 @@ pub fn backend_url() -> String {
     format!("http://127.0.0.1:{BACKEND_PORT}")
 }
 
-/// The folder holding the backend source.
+/// The folder holding the backend.
 fn bundled_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path()
         .resolve(BUNDLED_BACKEND, tauri::path::BaseDirectory::Resource)
         .ok()
         .filter(|path| path.is_dir())
+}
+
+/// The compiled backend, if it was bundled.
+fn sidecar_binary(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let directory = bundled_dir(app)?;
+    let path = directory.join(SIDECAR_NAME);
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 /// A Python that can import the backend's dependencies.
@@ -107,24 +124,36 @@ pub fn start(app: &tauri::AppHandle) {
         return;
     };
 
-    let Some(python) = find_python() else {
-        eprintln!(
-            "no Python with the backend's dependencies was found; install \
-             them with `pip install -r requirements.txt`, or point Socrata \
-             at a running backend in Settings"
-        );
-        return;
+    // The extraction libraries are installed here, next to the app, so
+    // nothing lands on the C: drive.
+    let library_dir = directory.join("runtime");
+
+    let mut command = if let Some(binary) = sidecar_binary(app) {
+        let mut command = Command::new(binary);
+        command.current_dir(&directory);
+        command
+    } else {
+        let Some(python) = find_python() else {
+            eprintln!(
+                "no backend and no Python with the backend's dependencies were \
+                 found; point Socrata at a running backend in Settings"
+            );
+            return;
+        };
+
+        let mut command = Command::new(python);
+        command.current_dir(&directory);
+        command.arg("run.py");
+        command
     };
 
-    let mut command = Command::new(&python);
     command
-        .current_dir(&directory)
         .env("SOCRATA_PORT", BACKEND_PORT.to_string())
         .env("SOCRATA_HOST", "127.0.0.1")
+        .env("SOCRATA_LIBRARY_DIR", &library_dir)
         .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .arg("run.py");
+        .stderr(Stdio::null());
 
     match command.spawn() {
         Ok(child) => {
@@ -160,10 +189,13 @@ fn wait_for_port(port: u16) -> bool {
     false
 }
 
-/// The path of a file inside the bundle, for diagnostics.
+/// What was found, for diagnostics.
 pub fn describe(app: &tauri::AppHandle) -> String {
-    match bundled_dir(app) {
-        Some(directory) => format!("backend at {}", directory.display()),
-        None => "no bundled backend".to_string(),
+    match sidecar_binary(app) {
+        Some(path) => format!("the backend binary at {}", path.display()),
+        None => match bundled_dir(app) {
+            Some(directory) => format!("the backend source at {}", directory.display()),
+            None => "no bundled backend".to_string(),
+        },
     }
 }

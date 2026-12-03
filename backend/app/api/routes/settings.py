@@ -16,6 +16,7 @@ from app.services import providers
 from app.services import settings as settings_service
 from app.services import extraction as extraction_service
 from app.services import extractor_info
+from app.services import runtime
 from app.services.extraction import detect_devices, mineru_available
 from app.services.model_manager import list_local_models, unload_local_model
 
@@ -91,6 +92,40 @@ def capabilities() -> dict[str, object]:
         "storage_dir": str(env_settings.storage_dir),
         "backend_url": str(env_settings.backend_public_url),
     }
+
+
+@router.get("/runtime")
+def runtime_status() -> dict[str, object]:
+    """What extraction libraries are installed, and what is missing."""
+    return {
+        "status": runtime.status().as_dict(),
+        "builds": runtime.available_builds(),
+    }
+
+
+@router.post("/runtime/install")
+def runtime_install(payload: dict) -> dict[str, object]:
+    """Download the extraction libraries for a build.
+
+    They go into the app's own folder, so nothing is installed
+    system-wide.  The app has to be restarted afterwards.
+    """
+    build_id = str(payload.get("build") or "cpu")
+    if build_id not in runtime.BUILDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown build '{build_id}'.",
+        )
+
+    result = runtime.install(build_id)
+    return {**result, "status": runtime.status(build_id).as_dict()}
+
+
+@router.post("/runtime/remove")
+def runtime_remove() -> dict[str, object]:
+    """Remove the installed extraction libraries."""
+    result = runtime.remove()
+    return {**result, "status": runtime.status().as_dict()}
 
 
 @router.get("/available-models")

@@ -19,6 +19,9 @@ const target = join(frontend, ".tauri-backend");
 /** The files and folders the backend needs at runtime. */
 const INCLUDE = ["app", "alembic", "alembic.ini", "requirements.txt", "run.py"];
 
+/** The compiled backend, if it was built. */
+const SIDECAR = "socrata-backend";
+
 /** Everything that is generated and must not be bundled. */
 const EXCLUDE = new Set([
   ".venv",
@@ -69,6 +72,19 @@ async function main() {
   }
 
   await prune(target);
+
+  // The compiled backend, if it was built.  It is what the desktop app
+  // runs, so it takes priority over the Python source.
+  const sidecar = join(backend, "dist", SIDECAR);
+  if (existsSync(sidecar)) {
+    await cp(sidecar, join(target, SIDECAR), { recursive: true });
+    console.log(`the compiled backend was bundled from ${sidecar}`);
+  } else {
+    console.log(
+      `no compiled backend was found at ${sidecar}; the desktop app will ` +
+        "need a Python with the backend's dependencies",
+    );
+  }
 
   // A note for anyone looking inside the bundle.
   await writeFile(

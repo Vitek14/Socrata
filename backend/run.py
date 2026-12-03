@@ -28,8 +28,13 @@ def main() -> None:
     host = os.environ.get("SOCRATA_HOST", settings.server_host)
 
     logger.info("starting Socrata on http://%s:%s", host, port)
+
+    # The app object is passed directly rather than by name, because a
+    # frozen build cannot import it by string.
+    from app.main import app
+
     uvicorn.run(
-        "app.main:app",
+        app,
         host=host,
         port=port,
         log_level="debug" if settings.debug else "info",

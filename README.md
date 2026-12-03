@@ -16,6 +16,51 @@ same code runs against a local **llama.cpp** server or the **OpenRouter** cloud.
 
 ---
 
+## Three ways to run Socrata
+
+The same application ships in three shapes. Pick the one that fits.
+
+| | [Desktop app](#the-desktop-app) | [Docker](#quick-start-docker) | [From source](#running-without-docker) |
+| --- | --- | --- | --- |
+| **What you get** | An installer. Nothing else to install. | A container stack. | The backend and the frontend, running locally. |
+| **Best for** | Everyday use. | Servers, sharing a machine. | Working on the code. |
+| **You need** | Nothing — the backend is inside the app. | Docker. | Python 3.12, Node 20. |
+| **The GPU libraries** | Downloaded into the app's own folder, on request. | Not needed — the container is CPU-only. | Whatever your Python has. |
+| **Your documents** | In the app's storage folder. | In a Docker volume. | Wherever you point the storage settings. |
+
+All three talk to the same API over HTTP, so the settings, the projects and
+the gaps are the same wherever you run it.
+
+### The desktop app
+
+One installer, and the app carries its own backend. Download the `.exe` or
+`.msi` for Windows, the `.AppImage` or `.deb` for Linux, and the backend
+starts with the app.
+
+On the first run, Socrata tells you that the extraction libraries are
+missing and offers to download them — the CPU build, or the CUDA build
+that matches your card. They go into the app's own folder, so nothing is
+installed system-wide. See [the desktop app](#the-desktop-app) for the
+details.
+
+### Docker
+
+One command brings up the backend, the frontend and Postgres:
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Then open **http://localhost:3000**.
+
+### From source
+
+The backend and the frontend run separately, which is the fastest way to
+work on them. See [running without Docker](#running-without-docker).
+
+---
+
 ## Quick start (Docker)
 
 ```bash
@@ -133,48 +178,100 @@ panel, a single centred column. Press *Zen mode* in the reading view, and
 
 ---
 
-## Desktop app
+## The desktop app
 
 The same React frontend ships as a desktop application, built with
-[Tauri](https://tauri.app). The shell starts the backend as a sidecar and
-points the frontend at it, so the app works without Docker or a manually
-started server.
+[Tauri](https://tauri.app). The installer carries a compiled backend, so
+the app needs nothing else installed — no Python, no Docker, no database
+server.
 
-**Requirements:** Rust (1.77 or newer), Node 20+, Python 3.12 with the
-backend's dependencies, and the platform build tools (on Ubuntu:
+**Requirements for building it:** Rust (1.77 or newer), Node 20+, Python
+3.12 (to compile the backend), and the platform build tools (on Ubuntu:
 `libwebkit2gtk-4.1-dev`, `build-essential`, `curl`, `wget`, `file`,
 `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`).
 
-**Development** — the backend runs separately, so the shell reuses it:
+### The extraction libraries
+
+The installer ships **without** torch. The extraction models need it, and
+the CUDA build is several gigabytes — too much to make everyone download
+before they can read a paper.
+
+Instead, the app checks on startup and tells you what is missing. The
+**Extraction libraries** panel in Settings offers the builds you can
+install:
+
+| Build | For | Size |
+| --- | --- | --- |
+| **CPU only** | Everyone. The extraction runs slower. | ~200 MB |
+| **CUDA 12.6** | NVIDIA drivers from 560 onwards. | ~3 GB |
+| **CUDA 12.4** | NVIDIA drivers from 550 to 559. | ~3 GB |
+| **CUDA 12.1** | NVIDIA drivers from 525 to 549. | ~3 GB |
+
+They are installed with pip into the app's own folder — `runtime/`
+next to the app — so nothing is installed system-wide, and nothing lands
+on the C: drive or in your home directory. Restart the app afterwards and
+the libraries are picked up.
+
+> The CUDA version has to match your driver. If the app cannot see a GPU
+> after the install, choose a different build, or the CPU one.
+
+### Development
+
+The backend runs separately, so the shell reuses it:
 
 ```bash
 cd backend && uvicorn app.main:app --port 8765   # terminal 1
 cd frontend && npm run tauri:dev                 # terminal 2
 ```
 
-**Build an installer:**
+### Building a release
+
+The backend is compiled first, then the frontend, then the installer:
 
 ```bash
-cd frontend
+# 1. The backend, as a single binary
+cd backend
+python -m pip install -r requirements.txt pyinstaller
+python -m PyInstaller socrata.spec --noconfirm --clean
+
+# 2. The installer
+cd ../frontend
+npm ci
 npm run tauri:build
 ```
 
-The bundles land in `frontend/src-tauri/target/release/bundle/` — `.msi` and
-an NSIS `.exe` on Windows, `.deb` and an `.AppImage` on Linux.
+The bundles land in `frontend/src-tauri/target/release/bundle/`:
 
-**How the backend is started.** The build stages the backend's source into
-the bundle (`frontend/.tauri-backend`, produced by
-`frontend/scripts/prepare-backend.mjs`). At startup the shell looks for a
-Python on the `PATH`, and if it finds one, starts the backend on
-`127.0.0.1:8765` and stops it when the app closes. The backend's
-dependencies have to be installed:
+| Platform | Files |
+| --- | --- |
+| Windows | `nsis/Socrata_0.1.0_x64-setup.exe`, `msi/Socrata_0.1.0_x64_en-US.msi` |
+| Linux | `deb/socrata_0.1.0_amd64.deb`, `appimage/socrata_0.1.0_amd64.AppImage` |
+
+To build for one platform only:
 
 ```bash
-pip install -r requirements.txt
+# Windows, NSIS only
+npm run tauri:build -- --bundles nsis
+
+# Linux, AppImage only
+npm run tauri:build -- --bundles appimage
 ```
 
-If no Python is found, the app says so and falls back to a backend you
-started yourself — point it at one with **Backend address** in Settings.
+To build for another target, add `--target`:
+
+```bash
+npm run tauri:build -- --target aarch64-unknown-linux-gnu
+```
+
+The AppImage is built on Linux — it cannot be cross-compiled from
+Windows or macOS.
+
+**How the backend is bundled.** `frontend/scripts/prepare-backend.mjs`
+stages the backend into `frontend/.tauri-backend`: the compiled binary
+when it exists, and the Python source as a fallback for development
+builds. At startup the shell runs the compiled binary on
+`127.0.0.1:8765` and stops it when the app closes. Without a compiled
+binary it looks for a Python on the `PATH` instead.
 
 > The desktop build talks to the backend over plain HTTP on `127.0.0.1:8765`.
 > That is loopback-only and never leaves the machine.

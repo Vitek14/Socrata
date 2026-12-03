@@ -5,6 +5,7 @@ import type { SettingsUpdate } from "@/api/types";
 import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
 import { AppearanceControls } from "@/components/AppearanceControls";
 import { FolderPicker } from "@/components/FolderPicker";
+import { RuntimeLibraries } from "@/components/RuntimeLibraries";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -590,6 +591,9 @@ export function SettingsPage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* --- Extraction libraries ---------------------------------- */}
+          <RuntimeLibraries />
 
           {/* --- Storage ----------------------------------------------- */}
           <Card>

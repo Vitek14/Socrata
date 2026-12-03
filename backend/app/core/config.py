@@ -1,11 +1,30 @@
 """Application settings, loaded from environment variables / .env."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
+import sys
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+# A frozen build unpacks into a temporary folder that is wiped when it
+# exits, so the data has to live somewhere else.
+FROZEN = getattr(sys, "frozen", False)
+
+
+def _data_dir() -> Path:
+    """Where the data is kept."""
+    if not FROZEN:
+        return BACKEND_DIR
+
+    configured = os.environ.get("SOCRATA_DATA_DIR", "").strip()
+    if configured:
+        return Path(configured)
+
+    # Next to the executable, which is where the desktop app puts it.
+    return Path(sys.executable).resolve().parent
 
 
 class Settings(BaseSettings):
@@ -23,7 +42,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./socrata.db"
 
     # --- Storage --------------------------------------------------------
-    storage_dir: Path = BACKEND_DIR / "storage"
+    storage_dir: Path = _data_dir() / "storage"
     media_dirname: str = "media"
 
     # --- LLM (OpenAI-compatible) ---------------------------------------

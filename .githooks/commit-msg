@@ -1,0 +1,16 @@
+#!/bin/sh
+#
+# Keep the "Co-Authored-By: Claude" trailer out of the history.
+#
+# The rule is that commits carry no agent attribution, so a commit that
+# mentions one is refused before it reaches the repository.
+
+message_file="$1"
+
+if grep -Eqi '^Co-Authored-By:.*(claude|noreply@anthropic)' "$message_file"; then
+    echo "Refusing this commit: it carries a Claude co-author trailer." >&2
+    echo "Remove the 'Co-Authored-By:' line and commit again." >&2
+    exit 1
+fi
+
+exit 0

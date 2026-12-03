@@ -23,6 +23,10 @@ media/
 # The desktop build stages the backend here
 frontend/.tauri-backend/
 
+# The compiled backend
+backend/dist/
+backend/build/
+
 # Local LLM tooling (not part of the app)
 ollama-dist/
 .ollama-models/

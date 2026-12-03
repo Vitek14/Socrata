@@ -11,6 +11,8 @@ import type {
   ProjectBrief,
   ProjectDetail,
   ReadingSession,
+  RuntimeInfo,
+  RuntimeStatus,
   SettingsUpdate,
   SocraticMessage,
 } from "./types";
@@ -201,6 +203,20 @@ export const api = {
     }),
 
   getLocalModels: () => request<{ data: LocalModel[] }>("/api/settings/local-models"),
+
+  getRuntime: () => request<RuntimeInfo>("/api/settings/runtime"),
+
+  installRuntime: (build: string) =>
+    request<{ ok: boolean; build: string; detail: string; status: RuntimeStatus }>(
+      "/api/settings/runtime/install",
+      { method: "POST", body: JSON.stringify({ build }) },
+    ),
+
+  removeRuntime: () =>
+    request<{ ok: boolean; detail: string; status: RuntimeStatus }>(
+      "/api/settings/runtime/remove",
+      { method: "POST" },
+    ),
 
   downloadExtractorModels: (extractor: string, modelPath?: string) =>
     request<{ ok: boolean; extractor: string; path: string; detail: string }>(

@@ -201,6 +201,35 @@ export interface ExtractorInfo {
   note: string;
 }
 
+export interface RuntimeBuild {
+  id: string;
+  label: string;
+  detail: string;
+  index: string;
+  cuda: string;
+  needs_gpu: boolean;
+  packages: string[];
+  driver: string;
+}
+
+export interface RuntimeStatus {
+  library_dir: string;
+  installed_build: string;
+  torch_available: boolean;
+  cuda_available: boolean;
+  cuda_devices: string[];
+  torch_version: string;
+  torch_cuda: string;
+  selected_build: string;
+  needs_install: boolean;
+  detail: string;
+}
+
+export interface RuntimeInfo {
+  status: RuntimeStatus;
+  builds: RuntimeBuild[];
+}
+
 export interface Capabilities {
   devices: DeviceInfo;
   mineru_available: boolean;

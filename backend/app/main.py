@@ -26,9 +26,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     settings.media_root.mkdir(parents=True, exist_ok=True)
+    _add_runtime_libraries()
     create_db_and_tables()
     logger.info("Socrata backend ready (storage=%s)", settings.storage_dir)
     yield
+
+
+def _add_runtime_libraries() -> None:
+    """Put the installed extraction libraries on the path.
+
+    The desktop app installs torch into its own folder.  It has to be on
+    the path before anything imports it, which is why this happens at
+    startup rather than at the point of use.
+    """
+    import sys
+
+    from app.services import runtime
+
+    root = runtime.library_dir()
+    target = runtime.site_packages(root)
+    if not target.is_dir():
+        return
+
+    for path in (str(target), str(root)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+
+    logger.info("the extraction libraries are loaded from %s", target)
 
 
 app = FastAPI(
