@@ -226,7 +226,25 @@ cd frontend && npm run tauri:dev                 # terminal 2
 
 ### Building a release
 
-The backend is compiled first, then the frontend, then the installer:
+**The easy way is CI.** Push a tag, and the workflow builds everything
+and publishes it:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`.github/workflows/desktop.yml` runs on both Windows and Linux, and puts
+the installers up as artefacts on every push. A tag also publishes a
+GitHub release with them attached.
+
+| Platform | Files |
+| --- | --- |
+| Windows | `Socrata_0.1.0_x64-setup.exe`, `Socrata_0.1.0_x64_en-US.msi` |
+| Linux | `socrata_0.1.0_amd64.deb`, `socrata_0.1.0_amd64.AppImage` |
+
+To build it yourself, the backend is compiled first, then the frontend,
+then the installer:
 
 ```bash
 # 1. The backend, as a single binary
@@ -241,14 +259,8 @@ npm run tauri:build
 ```
 
 The first step produces `backend/dist/socrata-backend/`, about 530 MB.
-The second picks it up and puts it in the bundle.
-
-The bundles land in `frontend/src-tauri/target/release/bundle/`:
-
-| Platform | Files |
-| --- | --- |
-| Windows | `nsis/Socrata_0.1.0_x64-setup.exe`, `msi/Socrata_0.1.0_x64_en-US.msi` |
-| Linux | `deb/socrata_0.1.0_amd64.deb`, `appimage/socrata_0.1.0_amd64.AppImage` |
+The second picks it up and puts it in the bundle. The bundles land in
+`frontend/src-tauri/target/release/bundle/`.
 
 To build for one platform only:
 
@@ -269,27 +281,8 @@ npm run tauri:build -- --target aarch64-unknown-linux-gnu
 ### The AppImage
 
 The AppImage has to be built on Linux — it cannot be cross-compiled from
-Windows or macOS. On a Linux machine the command above is enough:
-
-```bash
-cd frontend && npm run tauri:build -- --bundles appimage
-```
-
-The build in CI does the same thing, on a Linux runner:
-
-```bash
-# Push to main, or push a tag, and the workflow builds the installers.
-git push origin main
-```
-
-`.github/workflows/desktop.yml` builds the Windows installers and the
-Linux ones, and puts them up as artefacts. Push a tag to make a
-release:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
+Windows or macOS. On a Linux machine the command above is enough, and
+the CI workflow does the same thing on a Linux runner.
 
 > The Linux build uses the one-file backend, with
 > `SOCRATA_ONEFILE=1`. The one-folder build leaves private copies of
