@@ -25,7 +25,11 @@ frontend/.tauri-backend/
 
 # The compiled backend
 backend/dist/
+backend/dist-onefile/
 backend/build/
+backend/build-onefile/
+**/dist/
+**/build/
 
 # Local LLM tooling (not part of the app)
 ollama-dist/
