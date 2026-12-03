@@ -63,14 +63,22 @@ fn bundled_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 /// The compiled backend, if it was bundled.
+///
+/// PyInstaller puts the executable inside a folder of its own, so both
+/// layouts are looked for.
 fn sidecar_binary(app: &tauri::AppHandle) -> Option<PathBuf> {
     let directory = bundled_dir(app)?;
-    let path = directory.join(SIDECAR_NAME);
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
+
+    for candidate in [
+        directory.join(SIDECAR_NAME),
+        directory.join("socrata-backend").join(SIDECAR_NAME),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
+
+    None
 }
 
 /// A Python that can import the backend's dependencies.
@@ -129,8 +137,12 @@ pub fn start(app: &tauri::AppHandle) {
     let library_dir = directory.join("runtime");
 
     let mut command = if let Some(binary) = sidecar_binary(app) {
-        let mut command = Command::new(binary);
-        command.current_dir(&directory);
+        // PyInstaller looks for its libraries next to the executable, so
+        // that is where the program runs from.
+        let mut command = Command::new(&binary);
+        if let Some(parent) = binary.parent() {
+            command.current_dir(parent);
+        }
         command
     } else {
         let Some(python) = find_python() else {

@@ -17,6 +17,8 @@ pip does the work, because the CUDA builds pull in a dozen
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import os
@@ -158,14 +160,26 @@ def library_dir() -> Path:
     """Where the libraries are installed."""
     configured = os.environ.get(ENV_LIBRARY_DIR, "").strip()
     if configured:
-        return Path(configured)
+        return _normalise(Path(configured))
     # Next to the app, so it moves with it.
     return Path(sys.executable).resolve().parent / "runtime"
 
 
+def _normalise(path: Path) -> Path:
+    """Strip the extended-length prefix Windows uses for long paths.
+
+    The desktop shell hands over a path that starts with ``\\\\?\\``.  pip
+    and the installers do not understand it, so it is taken off.
+    """
+    text = str(path)
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+    return Path(text)
+
+
 def site_packages(root: Path | None = None) -> Path:
     """The folder the libraries are unpacked into."""
-    return (root or library_dir()) / "site-packages"
+    return _normalise(root or library_dir()) / "site-packages"
 
 
 def _torch_package_dir(root: Path) -> Path | None:
@@ -215,27 +229,34 @@ def _package_version(package: Path) -> str:
 
 
 def _run_python(code: str, extra_paths: list[Path] | None = None) -> tuple[int, str]:
-    """Run a snippet in a Python that can see the library folder."""
-    env = dict(os.environ)
+    """Run a snippet that can see the library folder.
+
+    A frozen build has no interpreter to start, so the snippet runs in
+    this process with the library folder temporarily on the path.
+    """
     parts = [str(path) for path in (extra_paths or [])]
-    existing = env.get("PYTHONPATH", "")
+    existing = os.environ.get("PYTHONPATH", "")
     if existing:
         parts.append(existing)
-    if parts:
-        env["PYTHONPATH"] = os.pathsep.join(parts)
 
+    added = [path for path in parts if path not in sys.path]
+    sys.path[:0] = added
+    os.environ["PYTHONPATH"] = os.pathsep.join(parts)
+
+    buffer = io.StringIO()
     try:
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=300,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        return 1, str(error)
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+            exec(compile(code, "<runtime probe>", "exec"), {"__name__": "__main__"})
+    except Exception as error:
+        return 1, f"{error}\n{buffer.getvalue()}"
+    finally:
+        for path in added:
+            try:
+                sys.path.remove(path)
+            except ValueError:
+                pass
 
-    return result.returncode, (result.stdout or "") + (result.stderr or "")
+    return 0, buffer.getvalue()
 
 
 def status(selected_build: str = "cpu") -> InstallStatus:
@@ -317,7 +338,7 @@ def install(
     if build is None:
         raise ValueError(f"unknown build: {build_id}")
 
-    root = library_dir()
+    root = _normalise(library_dir())
     target = site_packages(root)
     root.mkdir(parents=True, exist_ok=True)
     target.mkdir(parents=True, exist_ok=True)
@@ -329,7 +350,6 @@ def install(
 
     report(f"installing the {build.label} libraries into {target}")
 
-    # The CUDA builds need the NVIDIA packages from the same index.
     requirements = [
         f"{package}=={version}"
         for package, version in (
@@ -338,35 +358,10 @@ def install(
         )
     ]
 
-    command = [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--upgrade",
-        "--no-input",
-        "--disable-pip-version-check",
-        "--target",
-        str(target),
-        "--index-url",
-        build.index,
-        "--extra-index-url",
-        "https://pypi.org/simple",
-        *requirements,
-    ]
-
-    env = dict(os.environ)
-    env["PYTHONNOUSERSITE"] = "1"
-
     try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=3600,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
+        reason = _run_pip(build, target, requirements, report)
+    except Exception as error:
+        logger.exception("the install failed")
         return {
             "ok": False,
             "build": build.id,
@@ -374,11 +369,7 @@ def install(
             "detail": f"The install failed: {error}",
         }
 
-    if result.returncode != 0:
-        # pip's output explains what went wrong; the last lines are the
-        # useful ones.
-        lines = [line for line in result.stderr.splitlines() if line.strip()]
-        reason = "\n".join(lines[-6:]) if lines else "unknown error"
+    if reason:
         logger.error("pip failed: %s", reason)
         return {
             "ok": False,
@@ -399,6 +390,55 @@ def install(
         "library_dir": str(root),
         "detail": f"The {build.label} libraries are installed in {target}.",
     }
+
+
+def _run_pip(
+    build: RuntimeBuild,
+    target: Path,
+    requirements: list[str],
+    report: Callable[[str], None],
+) -> str:
+    """Install the wheels with pip.
+
+    pip is called in the running process, because a frozen build has no
+    Python interpreter to start it with.  An empty return means it
+    worked; anything else is the reason it did not.
+    """
+    from pip._internal.cli.main import main as pip_main
+
+    arguments = [
+        "install",
+        "--upgrade",
+        "--no-input",
+        "--disable-pip-version-check",
+        "--no-warn-script-location",
+        "--target",
+        str(target),
+        "--index-url",
+        build.index,
+        "--extra-index-url",
+        "https://pypi.org/simple",
+        *requirements,
+    ]
+
+    # pip writes to the console; keep it out of the way, but hold on to
+    # it so a failure can explain itself.
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        code = pip_main(arguments)
+
+    if code == 0:
+        return ""
+
+    lines = [line for line in output.getvalue().splitlines() if line.strip()]
+    reason = "\n".join(lines[-8:]) if lines else "no output"
+
+    return (
+        f"pip exited with {code}.\n{reason}\n\n"
+        f"You can install the libraries by hand with:\n"
+        f"pip install --target {target} "
+        f"--index-url {build.index} {' '.join(requirements)}"
+    )
 
 
 def _remove_unneeded(target: Path) -> None:

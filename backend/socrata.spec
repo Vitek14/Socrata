@@ -62,8 +62,11 @@ HIDDEN_IMPORTS = [
     "pymupdf",
     "fitz",
     "cv2",
-
     "numpy",
+    # pip, so the extraction libraries can be installed at runtime.
+    "pip",
+    "pip._internal",
+    "pip._vendor",
 ]
 
 # Everything that pulls in the GPU.  These are installed at runtime.

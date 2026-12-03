@@ -648,9 +648,9 @@ See `backend/tests/README.md` for details.
   otherwise the document is split into even page ranges. Fine for papers and
   short chapters.
 * **Single user.** No authentication; the app assumes a single local user.
-* **The desktop build is new.** The Tauri shell starts the backend as a
-  sidecar, but the sidecar is not bundled with the installer yet — point the
-  app at a running backend through **Backend address** until it is.
+* **The desktop installer is large.** The backend is compiled in, so the
+  installer is a few hundred megabytes. The extraction libraries are not
+  included — they are downloaded on demand.
 * **Reasoning models.** Models such as Nemotron or DeepSeek-R1 emit a chain of
   thought in a separate `reasoning_content` field. The client keeps that
   separate from the answer, so the tutor's reasoning never reaches the
@@ -671,6 +671,10 @@ See `backend/tests/README.md` for details.
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 | `FRONTEND_PORT` | `3000` | Host port for the frontend (Nginx) |
 | `DEBUG` | `false` | Verbose logging |
+| `SOCRATA_PORT` | `8000` | The port the API listens on |
+| `SOCRATA_HOST` | `127.0.0.1` | The address the API binds to |
+| `SOCRATA_DATA_DIR` | *(next to the app)* | Where the data is kept, when frozen |
+| `SOCRATA_LIBRARY_DIR` | *(next to the app)* | Where the extraction libraries are installed |
 
 The LLM settings in `.env` are the **defaults**. Once you save anything in the
 Settings screen the database takes over, so the app keeps working without

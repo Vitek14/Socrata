@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { Dropzone, type DroppedFile } from "@/components/Dropzone";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
+import { RuntimeNotice } from "@/components/RuntimeNotice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -127,6 +128,8 @@ export function LibraryPage() {
         </Button>
       }
     >
+      <RuntimeNotice />
+
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-3">
           {projects.isLoading ? (
