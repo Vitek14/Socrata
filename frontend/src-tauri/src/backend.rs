@@ -64,8 +64,9 @@ fn bundled_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 /// The compiled backend, if it was bundled.
 ///
-/// PyInstaller puts the executable inside a folder of its own, so both
-/// layouts are looked for.
+/// The backend is built in two shapes.  The one-folder build puts the
+/// executable inside a folder of its own, next to its libraries; the
+/// one-file build is a single executable.  Both are looked for.
 fn sidecar_binary(app: &tauri::AppHandle) -> Option<PathBuf> {
     let directory = bundled_dir(app)?;
 

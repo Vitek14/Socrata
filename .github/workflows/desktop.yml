@@ -8,6 +8,26 @@ on:
   workflow_dispatch:
 
 jobs:
+  release:
+    name: Release
+    # Only a tag makes a release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installers/*
+          generate_release_notes: true
+
   linux:
     name: AppImage and deb
     runs-on: ubuntu-22.04
@@ -44,15 +64,31 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            file \
-            libfuse2
+            libfuse2 \
+            libwebp7 \
+            libgtk-3-0 \
+            libatk1.0-0 \
+            libatk-bridge2.0-0 \
+            libcups2 \
+            libdrm2 \
+            libgbm1 \
+            libxkbcommon0 \
+            libasound2 \
+            libpango-1.0-0 \
+            libcairo2
 
       - name: Build the backend
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            "torch==2.6.0+cpu" "torchvision==0.21.0+cpu"
           pip install -r requirements.txt pyinstaller
-          python -m PyInstaller socrata.spec --noconfirm --clean
+          # The one-file build puts the libraries inside the executable,
+          # so the AppImage tools only see one binary linking against
+          # the ordinary system libraries.  The one-folder build leaves
+          # private copies behind, under names the tools cannot resolve.
+          SOCRATA_ONEFILE=1 python -m PyInstaller socrata.spec --noconfirm --clean
 
       - name: Install the Node dependencies
         working-directory: frontend
@@ -67,6 +103,9 @@ jobs:
         run: npm run tauri:build -- --bundles appimage,deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # linuxdeploy's strip cannot handle the newer ELF relocation
+          # sections and fails on the system libraries it bundles.
+          NO_STRIP: true
 
       - name: Collect the installers
         uses: actions/upload-artifact@v4

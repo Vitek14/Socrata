@@ -138,30 +138,63 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name="socrata-backend",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=True,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-)
+# Two shapes are possible.
+#
+# The one-folder build leaves the libraries beside the executable, in an
+# ``_internal`` folder.  It starts quickly, but some of them carry a
+# hashed name — libwebp-51b0b3f7.so.7.2.0, for instance — and the
+# AppImage tools cannot resolve those.
+#
+# The one-file build puts everything inside the executable, so the
+# tools only see one binary linking against the ordinary system
+# libraries.  The Linux build uses that one; it starts a little more
+# slowly, because the files are unpacked at startup.
+ONEFILE = os.environ.get("SOCRATA_ONEFILE", "").strip() not in ("", "0", "false")
 
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="socrata-backend",
-)
+if ONEFILE:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="socrata-backend",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=True,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="socrata-backend",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=True,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+    )
+
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="socrata-backend",
+    )

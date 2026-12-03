@@ -75,8 +75,19 @@ async function main() {
 
   // The compiled backend, if it was built.  It is what the desktop app
   // runs, so it takes priority over the Python source.
+  //
+  // The one-folder build is a folder with the executable inside it; the
+  // one-file build is a single executable.  Both are handled.
   const sidecar = join(backend, "dist", SIDECAR);
-  if (existsSync(sidecar)) {
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  const onefile = `${sidecar}${suffix}`;
+
+  if (existsSync(onefile)) {
+    // The one-file build: a single executable.
+    await cp(onefile, join(target, `${SIDECAR}${suffix}`));
+    console.log(`the compiled backend was bundled from ${onefile}`);
+  } else if (existsSync(sidecar)) {
+    // The one-folder build: a folder with the executable inside it.
     await cp(sidecar, join(target, SIDECAR), { recursive: true });
     console.log(`the compiled backend was bundled from ${sidecar}`);
   } else {

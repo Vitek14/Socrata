@@ -275,17 +275,28 @@ Windows or macOS. On a Linux machine the command above is enough:
 cd frontend && npm run tauri:build -- --bundles appimage
 ```
 
-To build it from any machine, use the container image, which does the
-whole thing — the backend, the frontend and the installer:
+The build in CI does the same thing, on a Linux runner:
 
 ```bash
-docker build -f frontend/Dockerfile.appimage -t socrata-appimage .
-docker create --name socrata-build socrata-appimage
-docker cp socrata-build:/out/bundle frontend/src-tauri/target/release/
-docker rm socrata-build
+# Push to main, or push a tag, and the workflow builds the installers.
+git push origin main
 ```
 
-The result is `frontend/src-tauri/target/release/bundle/appimage/`.
+`.github/workflows/desktop.yml` builds the Windows installers and the
+Linux ones, and puts them up as artefacts. Push a tag to make a
+release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+> The Linux build uses the one-file backend, with
+> `SOCRATA_ONEFILE=1`. The one-folder build leaves private copies of
+> the system libraries behind, under hashed names that the AppImage
+> tools cannot resolve — `libwebp-51b0b3f7.so.7.2.0`, for instance.
+> The one-file build puts everything inside the executable, so the tools
+> only see one binary linking against the ordinary system libraries.
 
 **How the backend is bundled.** `frontend/scripts/prepare-backend.mjs`
 stages the backend into `frontend/.tauri-backend`: the compiled binary
