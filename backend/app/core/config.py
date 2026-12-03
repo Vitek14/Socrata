@@ -67,6 +67,12 @@ class Settings(BaseSettings):
     # --- CORS -----------------------------------------------------------
     cors_origins: str = "*"
 
+    # --- Server ---------------------------------------------------------
+    # The port the API listens on.  The desktop shell sets it when it
+    # starts the backend as a sidecar.
+    server_port: int = 8000
+    server_host: str = "127.0.0.1"
+
     @property
     def upload_dir(self) -> Path:
         return self.storage_dir / "uploads"

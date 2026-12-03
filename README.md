@@ -140,32 +140,41 @@ The same React frontend ships as a desktop application, built with
 points the frontend at it, so the app works without Docker or a manually
 started server.
 
-**Requirements:** Rust (1.77 or newer), Node 20+, and the platform build
-tools (on Ubuntu: `libwebkit2gtk-4.1-dev`, `build-essential`, `curl`,
-`wget`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`,
-`librsvg2-dev`).
+**Requirements:** Rust (1.77 or newer), Node 20+, Python 3.12 with the
+backend's dependencies, and the platform build tools (on Ubuntu:
+`libwebkit2gtk-4.1-dev`, `build-essential`, `curl`, `wget`, `file`,
+`libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`).
 
 **Development** — the backend runs separately, so the shell reuses it:
 
 ```bash
 cd backend && uvicorn app.main:app --port 8765   # terminal 1
-cd frontend && npm run tauri dev                 # terminal 2
+cd frontend && npm run tauri:dev                 # terminal 2
 ```
 
 **Build an installer:**
 
 ```bash
 cd frontend
-npm run tauri build
+npm run tauri:build
 ```
 
 The bundles land in `frontend/src-tauri/target/release/bundle/` — `.msi` and
 an NSIS `.exe` on Windows, `.deb` and an `.AppImage` on Linux.
 
-The backend executable is picked up as a sidecar. If it is not found next to
-the app, Socrata prints a note and expects the backend to be started
-separately; the **Backend address** field in Settings then points it at the
-right place.
+**How the backend is started.** The build stages the backend's source into
+the bundle (`frontend/.tauri-backend`, produced by
+`frontend/scripts/prepare-backend.mjs`). At startup the shell looks for a
+Python on the `PATH`, and if it finds one, starts the backend on
+`127.0.0.1:8765` and stops it when the app closes. The backend's
+dependencies have to be installed:
+
+```bash
+pip install -r requirements.txt
+```
+
+If no Python is found, the app says so and falls back to a backend you
+started yourself — point it at one with **Backend address** in Settings.
 
 > The desktop build talks to the backend over plain HTTP on `127.0.0.1:8765`.
 > That is loopback-only and never leaves the machine.
@@ -499,11 +508,14 @@ socrata/
 │   │   ├── pages/               # Library, Project, Reading, Socratic, Gaps, Settings
 │   │   ├── components/          # Layout, Markdown, AppearanceControls, shadcn/ui
 │   │   ├── hooks/               # useShortcuts
-│   │   ├── stores/              # Zustand stores (appearance, ui)
+│   │   ├── stores/              # Zustand stores (appearance, ui, backend)
 │   │   ├── api/                 # typed client + SSE helper
+│   ├── scripts/                 # icon and backend-staging scripts
+│   ├── src-tauri/               # the desktop shell
 │   ├── package.json
 │   ├── vite.config.ts
 │   └── Dockerfile
+├── .github/workflows/build.yml  # CI: backend tests, frontend build, installers
 ├── docker-compose.yml
 ├── .env.example
 └── README.md

@@ -96,9 +96,13 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Stage the backend for the bundle
+        working-directory: frontend
+        run: npm run prepare:backend
+
       - name: Build the installer
         working-directory: frontend
-        run: npm run tauri build -- --target ${{ matrix.target }}
+        run: npm run tauri:build -- --target ${{ matrix.target }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

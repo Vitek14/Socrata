@@ -33,6 +33,9 @@
       "icons/128x128.png",
       "icons/icon.png"
     ],
+    "resources": {
+      "../.tauri-backend": "backend"
+    },
     "shortDescription": "A study companion that questions you",
     "longDescription": "Socrata reads your papers and chapters, plans how to study them, and questions you until you understand."
   }

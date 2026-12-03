@@ -20,6 +20,9 @@ media/
 *.db
 *.sqlite3
 
+# The desktop build stages the backend here
+frontend/.tauri-backend/
+
 # Local LLM tooling (not part of the app)
 ollama-dist/
 .ollama-models/
