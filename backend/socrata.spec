@@ -65,6 +65,19 @@ HIDDEN_IMPORTS = [
     "numpy",
     # certifi carries the certificate bundle for the package indexes.
     "certifi",
+    # Docling fetches its model weights through this, and only imports it
+    # inside the download function, so PyInstaller cannot see it.
+    "huggingface_hub",
+    "huggingface_hub.utils",
+    "huggingface_hub.utils.tqdm",
+    # huggingface_hub reaches for this lazily; leaving it out made the
+    # download fail in the frozen build with "No module named
+    # 'unittest.mock'" rather than anything useful.
+    "unittest",
+    "unittest.mock",
+    # pandas is imported by part of docling's model layer; it is bundled,
+    # not excluded, for the same reason.
+    "pandas",
     # packaging reads the requirement markers in the wheel metadata.
     "packaging",
     "packaging.requirements",
@@ -90,8 +103,9 @@ EXCLUDED = [
     # The app never reaches for these; they are pulled in by the
     # libraries it does use, and they are large.
 
-    "pandas",
-    "pandas._libs",
+    # pandas is here on purpose: docling's layout model imports it, and
+    # leaving it out made "download the models" fail with
+    # "No module named 'pandas'" in the frozen build.
     "grpc",
     "grpc_tools",
     "scipy.stats",

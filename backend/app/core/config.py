@@ -7,24 +7,106 @@ import sys
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+#: The version of the API this backend speaks.  Bumped when a route the
+#: frontend relies on appears or changes, so an old backend that was not
+#: rebuilt can say so instead of answering "Not Found".
+API_VERSION = 4
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 # A frozen build unpacks into a temporary folder that is wiped when it
-# exits, so the data has to live somewhere else.
+# exits, and it usually starts from a folder it cannot write to: an
+# AppImage mounts itself read-only, and the Windows installer puts the app
+# in Program Files.  The data therefore has to be resolved to somewhere
+# writable before anything touches the disk.
 FROZEN = getattr(sys, "frozen", False)
 
+#: The folder used under the per-user data folder.  It is the app's
+#: identifier, which is what the desktop shell resolves its own data folder
+#: from, so a backend started by hand and one started by the app share their
+#: database instead of keeping two.
+APP_FOLDER = "app.socrata.study"
 
-def _data_dir() -> Path:
-    """Where the data is kept."""
+
+def _user_data_home() -> Path:
+    """The per-user folder the app is allowed to write to.
+
+    Each platform puts it where that platform expects an application to
+    keep its data, so a roaming profile, a backup or an uninstaller finds
+    it.
+    """
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA", "").strip() or os.environ.get(
+            "APPDATA", ""
+        ).strip()
+        if base:
+            return Path(base) / APP_FOLDER
+        return Path.home() / "AppData" / "Local" / APP_FOLDER
+
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_FOLDER
+
+    base = os.environ.get("XDG_DATA_HOME", "").strip()
+    if base:
+        return Path(base) / APP_FOLDER
+    return Path.home() / ".local" / "share" / APP_FOLDER
+
+
+def _is_writable(directory: Path) -> bool:
+    """Whether a folder can be created, written to, and cleaned up.
+
+    A read-only mount fails on the create; Program Files fails on the
+    write when the user is not an administrator.  Both have to be tried,
+    because the error does not always come from the same call.
+    """
+    probe = directory / f".socrata-probe-{os.getpid()}"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        probe.write_text("", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            pass
+
+
+def data_dir() -> Path:
+    """Where the app keeps its data.
+
+    A development run keeps everything in ``backend/``.  A frozen build
+    keeps it beside the executable when that folder is writable — a
+    portable copy unpacked into a home folder, for instance — and in the
+    per-user data folder otherwise.
+    """
+    configured = os.environ.get("SOCRATA_DATA_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+
     if not FROZEN:
         return BACKEND_DIR
 
-    configured = os.environ.get("SOCRATA_DATA_DIR", "").strip()
-    if configured:
-        return Path(configured)
+    beside = Path(sys.executable).resolve().parent
+    if _is_writable(beside):
+        return beside
 
-    # Next to the executable, which is where the desktop app puts it.
-    return Path(sys.executable).resolve().parent
+    return _user_data_home()
+
+
+def _database_url() -> str:
+    """The database address to use when the environment names none.
+
+    A frozen build cannot rely on a relative path: the working directory
+    is the read-only place the app was started from.  A desktop run has a
+    data folder even when the backend came from the source, so the database
+    follows it there; running the backend on its own keeps it in
+    ``backend/``.
+    """
+    if not FROZEN and not os.environ.get("SOCRATA_DATA_DIR", "").strip():
+        return "sqlite:///./socrata.db"
+    return f"sqlite:///{(data_dir() / 'socrata.db').as_posix()}"
 
 
 class Settings(BaseSettings):
@@ -39,10 +121,10 @@ class Settings(BaseSettings):
 
     # --- Database -------------------------------------------------------
     # PostgreSQL in Docker Compose; SQLite works for local development.
-    database_url: str = "sqlite:///./socrata.db"
+    database_url: str = _database_url()
 
     # --- Storage --------------------------------------------------------
-    storage_dir: Path = _data_dir() / "storage"
+    storage_dir: Path = data_dir() / "storage"
     media_dirname: str = "media"
 
     # --- LLM (OpenAI-compatible) ---------------------------------------
@@ -114,9 +196,22 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    settings.storage_dir.mkdir(parents=True, exist_ok=True)
-    settings.upload_dir.mkdir(parents=True, exist_ok=True)
-    settings.media_root.mkdir(parents=True, exist_ok=True)
+
+    # Failing here has to say what to do about it, because the desktop app
+    # shows this message and nothing else.
+    try:
+        for directory in (
+            settings.storage_dir,
+            settings.upload_dir,
+            settings.media_root,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise RuntimeError(
+            f"Socrata cannot write its data to {settings.storage_dir}: {error}. "
+            "Point SOCRATA_DATA_DIR at a folder that can be written to."
+        ) from error
+
     return settings
 
 

@@ -16,10 +16,12 @@ resolver matters: it has to pick the ones that match.
 from __future__ import annotations
 
 import email.parser
-import io
 import logging
 import re
+import shutil
 import sys
+import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -54,8 +56,19 @@ def _platform_tags() -> tuple[str, ...]:
     return ("manylinux", "linux_x86_64")
 
 
+def _filename(link: str) -> str:
+    """The filename of a link, decoded.
+
+    The indexes escape the ``+`` of a local version — ``torch-2.6.0%2Bcu126``
+    — and a version that still carries the escape matches nothing, so the
+    CUDA wheels would be skipped and the CPU one installed in their place.
+    """
+    return urllib.parse.unquote(link.split("#", 1)[0].rsplit("/", 1)[-1])
+
+
 def _is_compatible(filename: str) -> bool:
     """Whether a wheel matches this interpreter and platform."""
+    filename = _filename(filename)
     if not filename.endswith(".whl"):
         return False
 
@@ -88,6 +101,9 @@ class Wheel:
     metadata_url: str = ""
     #: What the wheel needs, as a list of requirement strings.
     requires: list[str] = field(default_factory=list)
+    #: The wheel itself, when its metadata could not be had without it.
+    #: Kept as a file so a two-gigabyte wheel is not downloaded twice.
+    file: Path | None = field(default=None, repr=False)
 
     @property
     def key(self) -> str:
@@ -137,13 +153,13 @@ def _join(base: str, link: str) -> str:
     return f"{base.rstrip('/')}/{link}"
 
 
-def _read(url: str, timeout: float = 60.0) -> bytes:
-    """Fetch a URL.
+def _request(url: str) -> urllib.request.Request:
+    """A request the package indexes accept.
 
-    The package index refuses requests that do not look like they come
-    from a browser, so the agent is set accordingly.
+    They refuse requests that do not look like they come from a browser, so
+    the agent is set accordingly.
     """
-    request = urllib.request.Request(
+    return urllib.request.Request(
         url,
         headers={
             "User-Agent": (
@@ -153,8 +169,61 @@ def _read(url: str, timeout: float = 60.0) -> bytes:
             "Accept": "*/*",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+
+
+def _read(url: str, timeout: float = 60.0) -> bytes:
+    """Fetch a URL into memory."""
+    with urllib.request.urlopen(_request(url), timeout=timeout) as response:
         return response.read()
+
+
+def _download(
+    url: str,
+    destination: Path,
+    timeout: float = 1800.0,
+    on_bytes: Callable[[int, int], None] | None = None,
+) -> None:
+    """Save a URL to a file, a chunk at a time.
+
+    A CUDA wheel is several gigabytes, and holding one of those in memory
+    beside the unpacked copy is a way to run out of it.  ``on_bytes`` is
+    told how far it got, so the screen can show a bar.
+    """
+    with urllib.request.urlopen(_request(url), timeout=timeout) as response:
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+
+        with destination.open("wb") as handle:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                done += len(chunk)
+                if on_bytes is not None:
+                    on_bytes(done, total)
+
+        if on_bytes is not None:
+            on_bytes(done, done or total)
+
+
+def _wheel_file(wheel: Wheel) -> Path:
+    """Download a wheel to a temporary file."""
+    handle = tempfile.NamedTemporaryFile(
+        prefix="socrata-", suffix=".whl", delete=False
+    )
+    path = Path(handle.name)
+    handle.close()
+
+    try:
+        _download(wheel.url, path)
+    except Exception as error:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"could not download {wheel.key} from {wheel.url}: {error}"
+        ) from error
+
+    return path
 
 
 def _index_links(html: str, package: str) -> list[str]:
@@ -181,8 +250,7 @@ def _metadata_links(html: str) -> dict[str, str]:
         )
         if not meta:
             continue
-        filename = href.group(1).split("#", 1)[0].rsplit("/", 1)[-1]
-        found[filename] = meta.group(1)
+        found[_filename(href.group(1))] = meta.group(1)
 
     return found
 
@@ -221,7 +289,7 @@ def _normalise_version(version: str) -> tuple:
 def _parse_filename(filename: str) -> tuple[str, str] | None:
     """The package name and version from a wheel filename."""
     # name-version(-build)?-python-abi-platform.whl
-    stem = filename.rsplit("/", 1)[-1]
+    stem = _filename(filename)
     if not stem.endswith(".whl"):
         return None
     parts = stem[: -len(".whl")].split("-")
@@ -247,7 +315,7 @@ def _find_wheel(
         candidates = []
         metadata = _metadata_links(html)
         for link in _index_links(html, package):
-            filename = link.split("#", 1)[0].rsplit("/", 1)[-1]
+            filename = _filename(link)
             if not _is_compatible(filename):
                 continue
             parsed = _parse_filename(filename)
@@ -294,9 +362,9 @@ def _find_wheel(
     )
 
 
-def _wheel_metadata(data: bytes) -> list[str]:
+def _wheel_metadata(path: Path) -> list[str]:
     """The requirements a wheel declares."""
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+    with zipfile.ZipFile(path) as archive:
         names = [
             name
             for name in archive.namelist()
@@ -435,7 +503,7 @@ def resolve(
         if report:
             report(f"found {wheel.key}")
 
-        requirements = []
+        requirements: list[str] | None = None
         if wheel.metadata_url:
             try:
                 requirements = _metadata_requirements(wheel.metadata_url)
@@ -444,14 +512,19 @@ def resolve(
                     "Could not read the metadata of %s: %s", wheel.key, error
                 )
 
-        if not requirements:
+        if requirements is None:
+            # The index does not serve the metadata beside the wheel, so the
+            # wheel itself has to be fetched — and kept, so that the install
+            # does not fetch it a second time.
+            path = _wheel_file(wheel)
             try:
-                data = _read(wheel.url)
+                requirements = _wheel_metadata(path)
             except Exception as error:
+                path.unlink(missing_ok=True)
                 raise RuntimeError(
-                    f"could not download {wheel.key} from {wheel.url}: {error}"
+                    f"could not read the metadata of {wheel.key}: {error}"
                 ) from error
-            requirements = _wheel_metadata(data)
+            wheel.file = path
 
         for requirement in requirements:
             required_name, required_version = _parse_requirement(requirement)
@@ -469,13 +542,27 @@ def install(
     indexes: list[str],
     target: Path,
     report: Callable[[str], None] | None = None,
+    expect: dict[str, str] | None = None,
+    on_progress: Callable[[str, str, int, int], None] | None = None,
 ) -> list[str]:
     """Download the wheels and unpack them into the target.
+
+    ``expect`` names something each package's version has to contain — a
+    CUDA build asks for ``+cu126`` — so an index that quietly answers with
+    the CPU build is refused instead of installed.
+
+    ``on_progress`` is called with the phase, the package, the bytes done
+    and the bytes expected, which is what a progress bar needs.
 
     Returns the list of packages that were installed.
     """
     target.mkdir(parents=True, exist_ok=True)
 
+    def emit(phase: str, package: str = "", done: int = 0, total: int = 0) -> None:
+        if on_progress is not None:
+            on_progress(phase, package, done, total)
+
+    emit("resolving")
     resolved = resolve(packages, indexes, report)
 
     if resolved.missing:
@@ -484,14 +571,70 @@ def install(
             + "\n".join(resolved.missing)
         )
 
-    for wheel in resolved.wheels.values():
-        if report:
-            report(f"downloading {wheel.key}")
-        data = _read(wheel.url, timeout=600.0)
+    for name, wanted in (expect or {}).items():
+        wheel = resolved.wheels.get(name.lower())
+        if wheel is None or not wanted:
+            continue
+        if wanted not in wheel.version:
+            raise RuntimeError(
+                f"the index offered {wheel.name} {wheel.version}, which is not "
+                f"the {wanted} build that was asked for. It may not be "
+                "serving that build right now; nothing was installed."
+            )
 
-        if report:
-            report(f"unpacking {wheel.key}")
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            archive.extractall(target)
+    # Wheels are downloaded beside the target and unpacked from there: a
+    # CUDA wheel is two gigabytes or more, which does not belong in memory.
+    staging = target.parent / ".wheels"
+    staging.mkdir(parents=True, exist_ok=True)
 
+    try:
+        for wheel in resolved.wheels.values():
+            if wheel.file is not None:
+                # Fetched already, to read what it needs.
+                if report:
+                    report(f"unpacking {wheel.key}")
+                emit("unpacking", wheel.key)
+                with zipfile.ZipFile(wheel.file) as archive:
+                    archive.extractall(target)
+                try:
+                    wheel.file.unlink()
+                except OSError:
+                    pass
+                wheel.file = None
+                continue
+
+            path = staging / _filename(wheel.url)
+
+            if report:
+                report(f"downloading {wheel.key}")
+            emit("downloading", wheel.key)
+            _download(
+                wheel.url,
+                path,
+                on_bytes=lambda done, total, key=wheel.key: emit(
+                    "downloading", key, done, total
+                ),
+            )
+
+            if report:
+                report(f"unpacking {wheel.key}")
+            emit("unpacking", wheel.key)
+            with zipfile.ZipFile(path) as archive:
+                archive.extractall(target)
+
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        for wheel in resolved.wheels.values():
+            if wheel.file is not None:
+                try:
+                    wheel.file.unlink()
+                except OSError:
+                    pass
+                wheel.file = None
+
+    emit("finishing")
     return sorted(wheel.key for wheel in resolved.wheels.values())

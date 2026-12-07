@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
 
+from app.core.config import API_VERSION
 from app.core.config import settings as env_settings
 from app.core.db import get_db
 from app.schemas import SettingsOut, SettingsUpdate
@@ -15,6 +16,7 @@ from app.services import llm_client
 from app.services import providers
 from app.services import settings as settings_service
 from app.services import extraction as extraction_service
+from app.services import hardware
 from app.services import extractor_info
 from app.services import runtime
 from app.services.extraction import detect_devices, mineru_available
@@ -23,6 +25,56 @@ from app.services.model_manager import list_local_models, unload_local_model
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+def _cuda_note(cuda_available: bool) -> str:
+    """Why CUDA is not on offer, when it is not.
+
+    "CUDA: no" on its own sends people looking for a driver when the real
+    reason is that the CPU build of torch is installed — or buying one when
+    the machine has no NVIDIA card at all.
+    """
+    if cuda_available:
+        return ""
+
+    status = runtime.status()
+
+    if not status.torch_available:
+        return (
+            "torch is not installed yet, so only the CPU can be used. "
+            "Install a build under Extraction libraries."
+        )
+
+    if "+cu" not in status.torch_version:
+        return (
+            f"The installed torch is the CPU build ({status.torch_version}), "
+            "so no graphics card can be used. Choose a CUDA build under "
+            "Extraction libraries to use one."
+        )
+
+    gpus = hardware.gpu_info()
+
+    if gpus.nvidia and gpus.driver:
+        return (
+            f"The NVIDIA driver is installed (version {gpus.driver}), but the "
+            f"{status.installed_build} build cannot use it. That build wants "
+            "driver 560 or newer; a newer driver, or a build for this "
+            "driver, is what is missing."
+        )
+
+    if gpus.nvidia:
+        cards = [name for name in gpus.names if "nvidia" in name.lower()]
+        return (
+            f"The card is there ({', '.join(cards)}), but no NVIDIA driver was "
+            "found. The CUDA toolkit is not the driver: the display driver "
+            "(GeForce or Studio) is what torch needs. Once it is installed, "
+            "`nvidia-smi` works in a terminal and this line goes away."
+        )
+
+    return gpus.detail or (
+        "No NVIDIA card was found, so CUDA cannot be used. Choose the CPU "
+        "build; extraction works, just more slowly."
+    )
 
 
 def _to_out(row) -> SettingsOut:
@@ -63,44 +115,80 @@ def update_settings(
 
 
 @router.get("/capabilities")
-def capabilities() -> dict[str, object]:
+def capabilities(db: Session = Depends(get_db)) -> dict[str, object]:
     """What this machine can actually do."""
     devices = detect_devices()
+    gpus = hardware.gpu_info()
+
+    # The model folder is a setting the user saves, not only an .env entry;
+    # reading it from the environment is why a chosen folder was ignored.
+    row = settings_service.get_settings_row(db)
+    model_path = row.extractor_model_path or env_settings.extractor_model_path
+
     mineru_python = env_settings.mineru_python or extraction_service.default_mineru_python()
     mineru_ok = mineru_available(mineru_python)
     return {
         "devices": devices.as_dict(),
+        "gpus": gpus.as_dict(),
+        "cuda_note": _cuda_note(devices.cuda_available),
+        "model_path": model_path,
         "mineru_available": mineru_ok,
         "mineru_python": mineru_python,
         "mineru_detail": (
             "MinerU's environment was found."
             if mineru_ok
             else (
-                f"MinerU's Python was not found at {mineru_python}. It runs "
-                "outside the container, so it only works when the backend runs "
-                "natively."
+                "MinerU is not set up here. Point MINERU_PYTHON in the .env "
+                "at the python.exe of its own environment to use it; "
+                "Docling is used otherwise."
+                if not mineru_python
+                else (
+                    f"MinerU's Python was not found at {mineru_python}. It "
+                    "runs outside the backend, so it only works when the "
+                    "backend runs natively."
+                )
             )
         ),
         "extractors": ["docling", "mineru"],
         "default_extractor": "docling",
         "extractor_info": [
             info.as_dict()
-            for info in extractor_info.all_extractors(
-                env_settings.extractor_model_path, mineru_python
-            )
+            for info in extractor_info.all_extractors(model_path, mineru_python)
         ],
         "storage_dir": str(env_settings.storage_dir),
+        "library_dir": str(runtime.library_dir()),
         "backend_url": str(env_settings.backend_public_url),
+        "api_version": API_VERSION,
     }
 
 
 @router.get("/runtime")
-def runtime_status() -> dict[str, object]:
-    """What extraction libraries are installed, and what is missing."""
+def runtime_status(build: str = "") -> dict[str, object]:
+    """What extraction libraries are installed, and what is missing.
+
+    ``build`` is the one the user has picked, so the answer can say whether
+    that one is merely a switch away or has to be downloaded.
+    """
     return {
-        "status": runtime.status().as_dict(),
+        "status": runtime.status(build).as_dict(),
         "builds": runtime.available_builds(),
+        "location": runtime.location_info(),
     }
+
+
+@router.post("/runtime/location")
+def runtime_location(payload: dict) -> dict[str, object]:
+    """Choose the folder the extraction libraries are installed in.
+
+    They are several gigabytes, so they do not have to live on the drive
+    the app is installed on.
+    """
+    try:
+        location = runtime.set_location(str(payload.get("path") or ""))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    return {**location, "status": runtime.status().as_dict()}
 
 
 @router.post("/runtime/install")
@@ -126,6 +214,16 @@ def runtime_remove() -> dict[str, object]:
     """Remove the installed extraction libraries."""
     result = runtime.remove()
     return {**result, "status": runtime.status().as_dict()}
+
+
+@router.get("/runtime/progress")
+def runtime_progress() -> dict[str, object]:
+    """How the install that is running is doing.
+
+    The screen asks for this while it waits, so a two-gigabyte download is
+    a bar that moves rather than a spinner that says nothing.
+    """
+    return runtime.progress()
 
 
 @router.get("/available-models")
@@ -257,16 +355,18 @@ def browse(
 
 
 @router.post("/extractor/download")
-def download_extractor_models(payload: dict) -> dict[str, object]:
+def download_extractor_models(
+    payload: dict, db: Session = Depends(get_db)
+) -> dict[str, object]:
     """Fetch an extractor's models now, instead of waiting for the first run.
 
-    The models go into the extractor's own cache, or into the directory set
-    as the model path.
+    The weights go where the extractor will look for them: the model path
+    from the settings, or its own cache when none is set.
     """
     from app.services import extractor_info
 
     extractor = str(payload.get("extractor") or "docling")
-    model_path = str(payload.get("model_path") or "")
+    model_path = str(payload.get("model_path") or "").strip()
 
     if extractor == "mineru":
         raise HTTPException(
@@ -277,23 +377,56 @@ def download_extractor_models(payload: dict) -> dict[str, object]:
             ),
         )
 
-    target = Path(model_path) if model_path else extractor_info.docling_cache_dir()
-    target.mkdir(parents=True, exist_ok=True)
+    if not model_path:
+        row = settings_service.get_settings_row(db)
+        model_path = row.extractor_model_path or env_settings.extractor_model_path
+
+    target = Path(model_path).expanduser() if model_path else extractor_info.docling_cache_dir()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=400, detail=f"{target} cannot be written to: {exc}"
+        ) from exc
+
+    # huggingface_hub is used directly rather than docling's downloader:
+    # that one drags docling's whole model layer into the process, and in a
+    # frozen build every module it reaches for has to be bundled too.
+    # These are the two repos docling itself fetches, at the revisions it
+    # asks for, in the layout it looks for (settings.artifacts_path).
+    repo = target / "ds4sd--docling-models"
+    wanted = (
+        ("v2.1.0", "model_artifacts/layout/*"),
+        ("v2.2.0", "model_artifacts/tableformer/*"),
+    )
 
     try:
-        from docling.models.layout_model import LayoutModel
+        from huggingface_hub import snapshot_download
 
-        downloaded = LayoutModel.download_models(target, progress=False)
+        for revision, pattern in wanted:
+            snapshot_download(
+                repo_id="ds4sd/docling-models",
+                revision=revision,
+                local_dir=repo,
+                allow_patterns=[pattern],
+            )
     except Exception as exc:
         raise HTTPException(
-            status_code=502, detail=f"Could not fetch the models: {exc}"
+            status_code=502,
+            detail=(
+                f"Could not fetch the models: {exc}. The download needs an "
+                "internet connection to huggingface.co."
+            ),
         ) from exc
 
     return {
         "ok": True,
         "extractor": extractor,
-        "path": str(downloaded),
-        "detail": f"The models are in {downloaded}.",
+        "path": str(target),
+        "detail": (
+            f"The layout and table models are in {target}. "
+            "Restart Socrata so the extractor picks them up."
+        ),
     }
 
 

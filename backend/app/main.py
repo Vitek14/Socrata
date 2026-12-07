@@ -9,9 +9,10 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 
 from app.api.routes import llm, projects, sessions, settings as settings_routes
-from app.core.config import settings
+from app.core.config import API_VERSION, settings
 from app.core.db import create_db_and_tables
 
 logging.basicConfig(
@@ -35,13 +36,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def _add_runtime_libraries() -> None:
     """Put the installed extraction libraries on the path.
 
-    The desktop app installs torch into its own folder.  It has to be on
-    the path before anything imports it, which is why this happens at
-    startup rather than at the point of use.
+    The app installs torch into its own folder, one folder per build.  It
+    has to be on the path before anything imports it, which is why this
+    happens at startup rather than at the point of use.
     """
     import sys
 
     from app.services import runtime
+
+    # A install that did not finish leaves a folder behind.  This is the
+    # only moment it can be removed, before anything has loaded from it.
+    discarded = runtime.cleanup()
+    if discarded:
+        logger.info("discarded unfinished libraries: %s", ", ".join(discarded))
 
     root = runtime.library_dir()
     target = runtime.site_packages(root)
@@ -81,9 +88,17 @@ def health() -> dict[str, object]:
     return {
         "status": "ok",
         "app": settings.app_name,
+        "api_version": API_VERSION,
+        "library_dir": str(_library_dir()),
         "llm_base_url": settings.llm_base_url,
         "llm_model": settings.llm_model or None,
     }
+
+
+def _library_dir() -> Path:
+    from app.services import runtime
+
+    return runtime.library_dir()
 
 
 app.mount(
