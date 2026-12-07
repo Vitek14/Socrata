@@ -23,6 +23,22 @@ jobs:
           path: installers
           merge-multiple: true
 
+      # A tag that is pushed again rebuilds, and action-gh-release only adds
+      # what it is given: the previous run's installers would stay beside the
+      # new ones, and the older, broken ones would still be downloadable.
+      - name: Drop the installers of an earlier run of this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null \
+            | grep -Ei '^socrata_' \
+            | grep -Fv "_${version}_" \
+            | while read -r name; do
+                echo "removing $name from $GITHUB_REF_NAME"
+                gh release delete-asset "$GITHUB_REF_NAME" "$name" --yes
+              done || true
+
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
