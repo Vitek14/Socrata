@@ -25,8 +25,8 @@ The same application ships in three shapes. Pick the one that fits.
 | **What you get** | An installer. Nothing else to install. | A container stack. | The backend and the frontend, running locally. |
 | **Best for** | Everyday use. | Servers, sharing a machine. | Working on the code. |
 | **You need** | Nothing — the backend is inside the app. | Docker. | Python 3.12, Node 20. |
-| **The GPU libraries** | Downloaded into the app's own folder, on request. | Not needed — the container is CPU-only. | Whatever your Python has. |
-| **Your documents** | In the app's storage folder. | In a Docker volume. | Wherever you point the storage settings. |
+| **The GPU libraries** | Downloaded into the app's data folder, on request. | Not needed — the container is CPU-only. | Whatever your Python has. |
+| **Your documents** | In the app's data folder. | In a Docker volume. | Wherever you point the storage settings. |
 
 All three talk to the same API over HTTP, so the settings, the projects and
 the gaps are the same wherever you run it.
@@ -39,9 +39,23 @@ starts with the app.
 
 On the first run, Socrata tells you that the extraction libraries are
 missing and offers to download them — the CPU build, or the CUDA build
-that matches your card. They go into the app's own folder, so nothing is
+that matches your card. They go into the app's data folder, so nothing is
 installed system-wide. See [the desktop app](#the-desktop-app) for the
 details.
+
+Where the app keeps that data depends on the platform:
+
+| Platform | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\app.socrata.study` |
+| Linux | `~/.local/share/app.socrata.study` |
+| macOS | `~/Library/Application Support/app.socrata.study` |
+
+It holds the database, the uploaded documents, the extraction libraries
+(`runtime/`) and `backend.log`. The installer itself goes to a folder that
+cannot be written to — the AppImage mounts itself read-only, and on Windows
+the app usually lands in `Program Files` — so nothing is ever written next
+to the app.
 
 ### Docker
 
@@ -207,13 +221,38 @@ install:
 | **CUDA 12.4** | NVIDIA drivers from 550 to 559. | ~3 GB |
 | **CUDA 12.1** | NVIDIA drivers from 525 to 549. | ~3 GB |
 
-The wheels are fetched and unpacked into the app's own folder —
-`runtime/` next to the app — so nothing is installed system-wide, and
-nothing lands on the C: drive or in your home directory. Restart the app
-afterwards and the libraries are picked up.
+The wheels are fetched and unpacked into the app's data folder, under
+`runtime/` — see [the desktop app](#the-desktop-app) for where that is — so
+nothing is installed system-wide. Restart the app afterwards and the
+libraries are picked up.
 
-> The CUDA version has to match your driver. If the app cannot see a GPU
-> after the install, choose a different build, or the CPU one.
+**Each build gets a folder of its own** (`runtime/site-packages.cu126`,
+`runtime/site-packages.cpu`, …) and a `.active` file says which one is in
+use. That is not tidiness: on Windows a DLL of a loaded torch cannot be
+replaced, so installing over the copy the running backend is using fails
+with `Permission denied`. Keeping them apart also means **a build that is
+already downloaded is switched to, not downloaded again**, and the folder
+left behind by a half-finished install is removed at the next start.
+
+**Where they go is up to you.** Several gigabytes on `C:` is not what
+everyone wants, so **Extraction libraries → Where they are stored** takes
+any folder, on any drive — the native folder dialog in the desktop app,
+or a typed path in the browser. Changing it affects the next download;
+builds already installed stay where they are and keep working until you
+remove them with **Remove all builds**. `SOCRATA_LIBRARY_DIR` overrides
+the setting, for a deployment that pins it. The model weights (Docling,
+MinerU) are a separate download and follow `EXTRACTOR_MODEL_PATH`.
+
+While a build downloads, the panel shows a bar with the bytes done, the
+total and the current speed. Unpacking is not a download and has no total
+to show, so the bar goes indeterminate for that part. The build that was
+installed last is remembered, so the panel opens on it after a restart
+instead of offering to "switch" to what is already in use.
+
+> The CUDA version has to match your driver. `CUDA: no` under *This
+> machine* says which of the two is missing: the CPU build of torch being
+> installed, or a driver that is absent or too old (`nvidia-smi` tells
+you the version).
 
 ### Development
 
@@ -262,6 +301,17 @@ The first step produces `backend/dist/socrata-backend/`, about 530 MB.
 The second picks it up and puts it in the bundle. The bundles land in
 `frontend/src-tauri/target/release/bundle/`.
 
+> **The two halves are built separately, and only one of them is checked.**
+> `npm run tauri:build` runs `prepare:backend` first, which refuses to
+> bundle a backend binary older than the backend source (`socrata.spec`
+> included): the resulting app looks new but answers "Not Found" to every
+> route the new screens use. Rebuild the backend first, or set
+> `SOCRATA_ALLOW_STALE_BACKEND=1` to bundle it anyway.
+>
+> The frontend knows which API it expects; *Settings → Backend → Backend
+> version* shows what the running backend speaks, and the libraries panel
+> says so plainly when the backend is too old for it.
+
 To build for one platform only:
 
 ```bash
@@ -297,6 +347,20 @@ when it exists, and the Python source as a fallback for development
 builds. At startup the shell runs the compiled binary on
 `127.0.0.1:8765` and stops it when the app closes. Without a compiled
 binary it looks for a Python on the `PATH` instead.
+
+The shell starts the backend in the background and tells the frontend
+where it keeps its data, so the app is never handed a read-only folder:
+`SOCRATA_DATA_DIR` points into the per-user data folder above. The
+backend's own output goes to `backend.log` there — the Windows build has
+no console, so that file is the only place a failure shows up. **Settings
+→ Backend → Backend process** shows the same state, the last lines of the
+log, and a button to start the backend again.
+
+If the app reports that the backend did not answer, the log says why. A
+one-file build unpacks a few hundred megabytes before it binds the port,
+so the first start of an AppImage takes noticeably longer than the rest;
+the app keeps waiting and shows how long it has been waiting and what the
+backend is printing.
 
 > The desktop build talks to the backend over plain HTTP on `127.0.0.1:8765`.
 > That is loopback-only and never leaves the machine.
@@ -494,6 +558,21 @@ MinerU runs outside the backend process, in its own virtual environment. Point
 `MINERU_PYTHON` at that environment's `python.exe` (or leave it empty and
 Socrata searches the PATH). It only works when the backend runs natively —
 the settings screen says so when it cannot be reached.
+
+**The model weights** are a separate download from the libraries. Docling
+fetches its layout and table models from Hugging Face on first use, into
+its own cache; **Model directory** in the settings sends them somewhere
+else instead (any drive), and **Download models** fetches them now rather
+than waiting for the first parse. That button saves the settings first, so
+the weights land where the extractor will look for them. It is roughly
+half a gigabyte.
+
+> A CUDA build without an NVIDIA **driver** cannot use the card: the CUDA
+> *toolkit* is compilers, not the driver, and `nvidia-smi` is installed
+> with the driver. *Settings → This machine* lists the graphics adapter it
+> can see and the driver version, so "no NVIDIA card" and "card, no
+> driver" are told apart. A CUDA build still runs on the CPU when there is
+> no GPU, so nothing has to be downloaded again either way.
 
 ### Per-document settings
 
