@@ -13,20 +13,24 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(backend::Backend::new())
         .setup(|app| {
             let handle = app.handle().clone();
 
-            // In development the backend is usually already running, so it is
-            // only started when nothing answers on the port.
-            if !backend::port_is_open(backend::BACKEND_PORT) {
-                eprintln!("{}", backend::describe(&handle));
-                backend::start(&handle);
-            }
+            // The backend is started in the background, so the window opens
+            // without waiting for it; the frontend asks how it is doing.
+            // In development it is usually already running, and then it is
+            // simply used as it is.
+            eprintln!("{}", backend::describe(&handle));
+            backend::start(&handle);
 
             Ok(())
         })
-        .manage(backend::Backend::new())
-        .invoke_handler(tauri::generate_handler![backend_url])
+        .invoke_handler(tauri::generate_handler![
+            backend_url,
+            backend::backend_status,
+            backend::backend_restart
+        ])
         .build(tauri::generate_context!())
         .expect("error while building the Socrata application")
         .run(|app, event| {

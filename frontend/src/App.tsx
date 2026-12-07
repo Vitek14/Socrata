@@ -7,6 +7,7 @@ import { SettingsPage } from "@/pages/SettingsPage";
 import { SocraticPage } from "@/pages/SocraticPage";
 import { GapsPage } from "@/pages/GapsPage";
 import { Introduction } from "@/components/Introduction";
+import { BackendGate } from "@/components/BackendGate";
 import { useGlobalShortcuts } from "@/hooks/useShortcuts";
 import { useBackendStore } from "@/stores/backend";
 import { desktopBackendUrl } from "@/lib/desktop";
@@ -14,6 +15,19 @@ import { desktopBackendUrl } from "@/lib/desktop";
 export default function App() {
   // Navigation shortcuts are available on every screen.
   useGlobalShortcuts();
+
+  // A file dropped outside a drop target would otherwise make the webview
+  // open it and throw the app away.  Inside a drop target the handlers have
+  // already dealt with the file by the time this runs.
+  useEffect(() => {
+    const swallow = (event: Event) => event.preventDefault();
+    window.addEventListener("dragover", swallow);
+    window.addEventListener("drop", swallow);
+    return () => {
+      window.removeEventListener("dragover", swallow);
+      window.removeEventListener("drop", swallow);
+    };
+  }, []);
 
   // In the desktop app the backend is a separate process on this machine.
   // A stored address wins, so a user can point the app elsewhere.
@@ -25,7 +39,7 @@ export default function App() {
   }, []);
 
   return (
-    <>
+    <BackendGate>
       <Introduction />
       <Routes>
         <Route path="/" element={<LibraryPage />} />
@@ -39,6 +53,6 @@ export default function App() {
         <Route path="/projects/:projectId/gaps" element={<GapsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </>
+    </BackendGate>
   );
 }
