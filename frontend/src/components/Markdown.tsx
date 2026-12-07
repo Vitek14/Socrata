@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { assetUrl } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 /**
@@ -94,7 +95,12 @@ export function Markdown({
             </a>
           ),
           img: ({ src, alt }) => (
-            <img src={src} alt={alt ?? ""} className="mb-3 max-w-full rounded-md" />
+            <img
+              // Whatever the backend serves has to be asked of the backend.
+              src={typeof src === "string" ? assetUrl(src) : src}
+              alt={alt ?? ""}
+              className="mb-3 max-w-full rounded-md"
+            />
           ),
           hr: () => <hr className="my-5 border-border" />,
         }}

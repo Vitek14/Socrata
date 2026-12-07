@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { api } from "@/api/client";
+import { api, assetUrl } from "@/api/client";
 import { Layout, ErrorNote, Spinner } from "@/components/Layout";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useShortcuts } from "@/hooks/useShortcuts";
+import { useBackendStore } from "@/stores/backend";
 
 export function ReadingPage() {
   const { projectId, sessionId } = useParams();
@@ -14,6 +15,10 @@ export function ReadingPage() {
   const navigate = useNavigate();
   const [showText, setShowText] = useState(true);
   const [zen, setZen] = useState(false);
+
+  // Figures are served by the backend, not by the page; in the desktop app
+  // that is a different origin, so their addresses need the API's prefix.
+  const apiBase = useBackendStore((state) => state.baseUrl);
 
   const session = useQuery({
     queryKey: ["session", Number(sessionId)],
@@ -131,7 +136,7 @@ export function ReadingPage() {
               {images.map((image) => (
                 <figure key={image.id}>
                   <img
-                    src={image.url}
+                    src={assetUrl(image.url, apiBase)}
                     alt={image.caption || `Figure on page ${image.page_number}`}
                     className="w-full rounded-md border border-border bg-white"
                     loading="lazy"
@@ -216,7 +221,7 @@ export function ReadingPage() {
                 {images.map((image) => (
                   <figure key={image.id}>
                     <img
-                      src={image.url}
+                      src={assetUrl(image.url, apiBase)}
                       alt={image.caption || `Figure on page ${image.page_number}`}
                       className="w-full rounded-md border border-border bg-white"
                       loading="lazy"

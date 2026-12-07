@@ -1,10 +1,16 @@
-import { useCallback, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { useDropTarget } from "@/lib/useDropTarget";
 
 export interface DroppedFile {
   file: File;
   /** True when the user held Shift, which asks for the advanced panel. */
   advanced: boolean;
+}
+
+/** A dropped file is one we can parse. */
+export function isPdf(file: File): boolean {
+  return file.name.toLowerCase().endsWith(".pdf");
 }
 
 /**
@@ -17,29 +23,18 @@ export function Dropzone({
   onDrop,
   disabled,
   className,
+  children,
 }: {
   onDrop: (dropped: DroppedFile) => void;
   disabled?: boolean;
   className?: string;
+  children?: ReactNode;
 }) {
-  const [over, setOver] = useState(false);
-  const depth = useRef(0);
-
-  const handleDrop = useCallback(
-    (event: React.DragEvent) => {
-      event.preventDefault();
-      depth.current = 0;
-      setOver(false);
-      if (disabled) return;
-
-      const file = event.dataTransfer.files?.[0];
-      if (!file) return;
-      if (!file.name.toLowerCase().endsWith(".pdf")) return;
-
-      onDrop({ file, advanced: event.shiftKey });
-    },
-    [disabled, onDrop],
-  );
+  const { over, handlers } = useDropTarget({
+    onFile: (file, advanced) => onDrop({ file, advanced }),
+    accepts: isPdf,
+    disabled,
+  });
 
   return (
     <div
@@ -51,31 +46,18 @@ export function Dropzone({
         disabled && "pointer-events-none opacity-50",
         className,
       )}
-      onDragEnter={(event) => {
-        event.preventDefault();
-        depth.current += 1;
-        setOver(true);
-      }}
-      onDragOver={(event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
-      }}
-      onDragLeave={(event) => {
-        event.preventDefault();
-        depth.current -= 1;
-        if (depth.current <= 0) {
-          depth.current = 0;
-          setOver(false);
-        }
-      }}
-      onDrop={handleDrop}
+      {...handlers}
     >
-      <p className="text-sm font-medium">
-        {over ? "Drop to upload" : "Drag a PDF here"}
-      </p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Hold <kbd>Shift</kbd> while dropping to open the advanced settings
-      </p>
+      {children ?? (
+        <>
+          <p className="text-sm font-medium">
+            {over ? "Drop to upload" : "Drag a PDF here"}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Hold <kbd>Shift</kbd> while dropping to open the advanced settings
+          </p>
+        </>
+      )}
     </div>
   );
 }
