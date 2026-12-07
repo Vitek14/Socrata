@@ -12,10 +12,21 @@ import type {
   ProjectDetail,
   ReadingSession,
   RuntimeInfo,
+  RuntimeLocation,
+  RuntimeProgress,
   RuntimeStatus,
   SettingsUpdate,
   SocraticMessage,
 } from "./types";
+
+/**
+ * The API version this frontend expects.
+ *
+ * The desktop app runs a compiled backend that is built separately, so it is
+ * easy to end up with a new screen on an old backend — which answers "Not
+ * Found" to every new route.  The number lets the screens say that plainly.
+ */
+export const BACKEND_API_VERSION = 4;
 
 /**
  * The address the API is reached at.
@@ -35,6 +46,25 @@ export class ApiError extends Error {
     this.status = status;
     this.name = "ApiError";
   }
+}
+
+/**
+ * Make an address the backend gave us usable in this page.
+ *
+ * The backend describes figures as `/media/<project>/<file>`. In the browser
+ * that is the page's own origin; in the desktop app the page is served from
+ * `tauri://localhost`, so a root-relative path is looked for inside the app
+ * bundle and the image comes back as nothing.
+ */
+export function assetUrl(url: string, base = baseUrl()): string {
+  if (!url) return url;
+  // Anything with a scheme of its own is already addressable.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) return url;
+
+  const root = base || baseUrl();
+  if (!root) return url;
+
+  return `${root}${url.startsWith("/") ? "" : "/"}${url}`;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -204,19 +234,57 @@ export const api = {
 
   getLocalModels: () => request<{ data: LocalModel[] }>("/api/settings/local-models"),
 
-  getRuntime: () => request<RuntimeInfo>("/api/settings/runtime"),
-
-  installRuntime: (build: string) =>
-    request<{ ok: boolean; build: string; detail: string; status: RuntimeStatus }>(
-      "/api/settings/runtime/install",
-      { method: "POST", body: JSON.stringify({ build }) },
+  getRuntime: (build?: string) =>
+    request<RuntimeInfo>(
+      `/api/settings/runtime${build ? `?build=${encodeURIComponent(build)}` : ""}`,
     ),
 
-  removeRuntime: () =>
-    request<{ ok: boolean; detail: string; status: RuntimeStatus }>(
-      "/api/settings/runtime/remove",
-      { method: "POST" },
+  // The install answers 200 even when it failed, with the reason in
+  // `detail`, so a failure is raised here instead of being painted green.
+  getRuntimeProgress: () =>
+    request<RuntimeProgress>("/api/settings/runtime/progress"),
+
+  browseFolder: (path: string) =>
+    request<{
+      path: string;
+      parent: string | null;
+      directories: { name: string; path: string }[];
+      files: { name: string; path: string }[];
+    }>(
+      `/api/settings/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`,
     ),
+
+  installRuntime: async (build: string) => {
+    const result = await request<{
+      ok: boolean;
+      build: string;
+      detail: string;
+      already_installed?: boolean;
+      status: RuntimeStatus;
+    }>("/api/settings/runtime/install", {
+      method: "POST",
+      body: JSON.stringify({ build }),
+    });
+    if (!result.ok) throw new ApiError(500, result.detail);
+    return result;
+  },
+
+  removeRuntime: async () => {
+    const result = await request<{
+      ok: boolean;
+      detail: string;
+      status: RuntimeStatus;
+    }>("/api/settings/runtime/remove", { method: "POST" });
+    if (!result.ok) throw new ApiError(500, result.detail);
+    return result;
+  },
+
+  setRuntimeLocation: async (path: string) => {
+    return await request<RuntimeLocation & { status: RuntimeStatus }>(
+      "/api/settings/runtime/location",
+      { method: "POST", body: JSON.stringify({ path }) },
+    );
+  },
 
   downloadExtractorModels: (extractor: string, modelPath?: string) =>
     request<{ ok: boolean; extractor: string; path: string; detail: string }>(

@@ -215,6 +215,7 @@ export interface RuntimeBuild {
 export interface RuntimeStatus {
   library_dir: string;
   installed_build: string;
+  installed_builds: string[];
   torch_available: boolean;
   cuda_available: boolean;
   cuda_devices: string[];
@@ -225,13 +226,44 @@ export interface RuntimeStatus {
   detail: string;
 }
 
+/** Where the extraction libraries are installed. */
+export interface RuntimeLocation {
+  path: string;
+  default: string;
+  custom: boolean;
+  from_environment: boolean;
+  writable: boolean;
+}
+
 export interface RuntimeInfo {
   status: RuntimeStatus;
   builds: RuntimeBuild[];
+  location: RuntimeLocation;
+}
+
+/** What the install in flight is doing. */
+export interface RuntimeProgress {
+  active: boolean;
+  build?: string;
+  phase?: string;
+  package?: string;
+  downloaded?: number;
+  total?: number;
+  started?: number;
+  updated?: number;
 }
 
 export interface Capabilities {
   devices: DeviceInfo;
+  gpus?: {
+    names: string[];
+    nvidia: boolean;
+    driver: string;
+    tool: string;
+    detail: string;
+  };
+  cuda_note?: string;
+  model_path?: string;
   mineru_available: boolean;
   mineru_python: string;
   mineru_detail?: string;
@@ -239,7 +271,9 @@ export interface Capabilities {
   default_extractor: string;
   extractor_info?: ExtractorInfo[];
   storage_dir: string;
+  library_dir?: string;
   backend_url: string;
+  api_version?: number;
 }
 
 export interface ConnectionTest {

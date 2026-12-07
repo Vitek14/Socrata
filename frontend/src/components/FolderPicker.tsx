@@ -1,14 +1,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-interface BrowseResult {
-  path: string;
-  parent: string | null;
-  directories: { name: string; path: string }[];
-  files: { name: string; path: string }[];
-}
+import { isDesktop, pickFolder } from "@/lib/desktop";
 
 /**
  * Pick a folder on the machine the backend runs on.
@@ -37,10 +32,7 @@ export function FolderPicker({
 
   const listing = useQuery({
     queryKey: ["browse", browsePath],
-    queryFn: () =>
-      request<BrowseResult>(
-        `/api/settings/browse${browsePath ? `?path=${encodeURIComponent(browsePath)}` : ""}`,
-      ),
+    queryFn: () => api.browseFolder(browsePath),
     enabled: open,
   });
 
@@ -59,7 +51,19 @@ export function FolderPicker({
         <Button
           type="button"
           variant="outline"
-          onClick={() => {
+          onClick={async () => {
+            // In the desktop app the native dialog is both nicer and the
+            // only one that can see every drive.
+            if (isDesktop()) {
+              try {
+                const chosen = await pickFolder(value);
+                if (chosen) onChange(chosen);
+                return;
+              } catch {
+                // No dialog: browse through the backend instead.
+              }
+            }
+
             setBrowsePath(value);
             setOpen((current) => !current);
           }}
@@ -141,18 +145,3 @@ export function FolderPicker({
   );
 }
 
-/** A small fetch wrapper so the query stays declarative. */
-async function request<T>(path: string): Promise<T> {
-  const response = await fetch(path);
-  if (!response.ok) {
-    let detail = `Request failed (${response.status})`;
-    try {
-      const body = await response.json();
-      if (typeof body?.detail === "string") detail = body.detail;
-    } catch {
-      /* keep the default */
-    }
-    throw new Error(detail);
-  }
-  return (await response.json()) as T;
-}

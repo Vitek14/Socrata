@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/api/client";
+import { api, BACKEND_API_VERSION } from "@/api/client";
 import type { SettingsUpdate } from "@/api/types";
 import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
 import { AppearanceControls } from "@/components/AppearanceControls";
@@ -12,6 +12,11 @@ import { Input } from "@/components/ui/input";
 import { SHORTCUT_ROWS } from "@/hooks/useShortcuts";
 import { useBackendStore } from "@/stores/backend";
 import { cn } from "@/lib/utils";
+import {
+  desktopBackendStatus,
+  desktopRestartBackend,
+  isDesktop,
+} from "@/lib/desktop";
 import {
   DEVICES,
   EXTRACTORS,
@@ -33,6 +38,22 @@ export function SettingsPage() {
     queryKey: ["local-models"],
     queryFn: api.getLocalModels,
     refetchInterval: 15000,
+  });
+
+  // The desktop shell runs the backend itself, so it can say how that went
+  // and where the backend keeps its files.
+  const desktopBackend = useQuery({
+    queryKey: ["desktop-backend"],
+    queryFn: desktopBackendStatus,
+    enabled: isDesktop(),
+    refetchInterval: (query) => (query.state.data?.ready ? false : 1000),
+  });
+
+  const restartBackend = useMutation({
+    mutationFn: desktopRestartBackend,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["desktop-backend"] });
+    },
   });
 
   const [draft, setDraft] = useState<SettingsUpdate>({});
@@ -116,15 +137,26 @@ export function SettingsPage() {
   });
 
   const downloadModels = useMutation({
-    mutationFn: (extractor: string) =>
-      api.downloadExtractorModels(
-        extractor,
-        draft.extractor_model_path ??
-          settings.data?.extractor_model_path ??
-          "",
-      ),
+    mutationFn: async (extractor: string) => {
+      // The models go where the settings say they go, so a folder that was
+      // typed but not saved would put them somewhere the extractor will
+      // never look.  Save first, then download.
+      if (draft.extractor_model_path !== undefined) {
+        await api.updateSettings({
+          extractor_model_path: draft.extractor_model_path,
+        });
+        setDraft((previous) => {
+          const next = { ...previous };
+          delete next.extractor_model_path;
+          return next;
+        });
+      }
+
+      return api.downloadExtractorModels(extractor);
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["capabilities"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
 
@@ -407,26 +439,19 @@ export function SettingsPage() {
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium" htmlFor="model-path">
-                  Model directory
-                </label>
-                <Input
-                  id="model-path"
-                  value={value("extractor_model_path", current.extractor_model_path)}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      extractor_model_path: event.target.value,
-                    }))
-                  }
-                  placeholder="Leave empty to use the library's own cache"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Point this at a folder of already-downloaded weights to use
-                  them instead of fetching them again.
-                </p>
-              </div>
+              <FolderPicker
+                id="model-path"
+                label="Model directory"
+                value={value("extractor_model_path", current.extractor_model_path)}
+                onChange={(path) =>
+                  setDraft((previous) => ({
+                    ...previous,
+                    extractor_model_path: path,
+                  }))
+                }
+                placeholder="Leave empty to use the library's own cache"
+                hint="Where Download models puts the weights, and where the extractor looks for them. Save the settings before downloading."
+              />
 
               <div className="space-y-1.5">
                 <label className="text-sm font-medium" htmlFor="device">
@@ -469,7 +494,22 @@ export function SettingsPage() {
                         ? `yes — ${devices.cuda_devices.join(", ") || "device present"}`
                         : "no"}
                     </li>
+                    {!devices.cuda_available && capabilities.data?.cuda_note ? (
+                      <li className="text-muted-foreground/80">
+                        {capabilities.data.cuda_note}
+                      </li>
+                    ) : null}
                     <li>Vulkan: {devices.vulkan_available ? "yes" : "no"}</li>
+                    {capabilities.data?.gpus ? (
+                      <li>
+                        Graphics:{" "}
+                        {capabilities.data.gpus.names.join(", ") ||
+                          "none identified"}
+                        {capabilities.data.gpus.driver
+                          ? ` · NVIDIA driver ${capabilities.data.gpus.driver}`
+                          : ""}
+                      </li>
+                    ) : null}
                     <li>
                       MinerU:{" "}
                       {capabilities.data?.mineru_available
@@ -835,11 +875,82 @@ export function SettingsPage() {
               </p>
             </div>
             <div>
+              <p className="text-xs text-muted-foreground">Backend version</p>
+              <p className="font-mono text-xs">
+                {capabilities.data?.api_version == null
+                  ? "unknown — older than this app"
+                  : `API v${capabilities.data.api_version}`}
+              </p>
+              {capabilities.data?.api_version != null &&
+              capabilities.data.api_version < BACKEND_API_VERSION ? (
+                <p className="text-xs text-amber-600">
+                  This backend is older than the app. Rebuild the backend
+                  binary and install again, or some settings will answer “Not
+                  Found”.
+                </p>
+              ) : null}
+            </div>
+            <div>
               <p className="text-xs text-muted-foreground">Storage</p>
               <p className="break-all font-mono text-xs">
                 {capabilities.data?.storage_dir ?? "—"}
               </p>
             </div>
+
+            {isDesktop() ? (
+              <div className="space-y-2 border-t border-border pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">Backend process</p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-xs",
+                      desktopBackend.data?.ready
+                        ? "bg-emerald-950 text-emerald-300"
+                        : "bg-amber-950 text-amber-300",
+                    )}
+                  >
+                    {desktopBackend.data?.ready ? "Running" : "Not running"}
+                  </span>
+                </div>
+
+                {desktopBackend.data?.problem ? (
+                  <ErrorNote>{desktopBackend.data.problem}</ErrorNote>
+                ) : null}
+
+                <div>
+                  <p className="text-xs text-muted-foreground">Data folder</p>
+                  <p className="break-all font-mono text-xs">
+                    {desktopBackend.data?.data_dir ?? "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Log</p>
+                  <p className="break-all font-mono text-xs">
+                    {desktopBackend.data?.log_path ?? "—"}
+                  </p>
+                </div>
+
+                {desktopBackend.data?.log_tail ? (
+                  <details className="rounded-md border border-border bg-muted/40 p-2">
+                    <summary className="cursor-pointer text-xs font-medium">
+                      What the backend printed
+                    </summary>
+                    <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
+                      {desktopBackend.data.log_tail}
+                    </pre>
+                  </details>
+                ) : null}
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restartBackend.isPending}
+                  onClick={() => restartBackend.mutate()}
+                >
+                  Start the backend again
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>

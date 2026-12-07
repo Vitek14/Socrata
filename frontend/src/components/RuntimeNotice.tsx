@@ -14,7 +14,7 @@ export function RuntimeNotice() {
 
   const runtime = useQuery({
     queryKey: ["runtime"],
-    queryFn: api.getRuntime,
+    queryFn: () => api.getRuntime(),
     // The libraries do not change on their own, but the install does.
     refetchInterval: 30_000,
   });
@@ -27,7 +27,10 @@ export function RuntimeNotice() {
   });
 
   const status = runtime.data?.status;
-  if (!status || !status.needs_install) return null;
+  // Only when there is nothing usable at all: a build that is installed but
+  // not the selected one is a question for the settings, not a notice on
+  // every screen.
+  if (!status || !status.needs_install || status.torch_available) return null;
 
   const gpu = status.cuda_available;
   const suggested = gpu ? "cu124" : "cpu";
