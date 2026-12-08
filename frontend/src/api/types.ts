@@ -307,3 +307,39 @@ export interface ConnectionTest {
   base_url?: string;
   model?: string;
 }
+
+// --- Progress ------------------------------------------------------------
+export interface ProgressTotals {
+  projects: number;
+  chapters: number;
+  chapters_done: number;
+  sessions: number;
+  sessions_completed: number;
+  objectives_total: number;
+  objectives_covered: number;
+  gaps_open: number;
+  gaps_resolved: number;
+  study_days: number;
+  streak_days: number;
+}
+
+export interface ProjectProgress {
+  id: number;
+  title: string;
+  status: string;
+  chapters: number;
+  chapters_done: number;
+  sessions: number;
+  sessions_completed: number;
+  objectives_total: number;
+  objectives_covered: number;
+  gaps_open: number;
+  gaps_resolved: number;
+  last_studied: string | null;
+}
+
+export interface ProgressSummary {
+  totals: ProgressTotals;
+  projects: ProjectProgress[];
+  activity: { date: string; count: number }[];
+}

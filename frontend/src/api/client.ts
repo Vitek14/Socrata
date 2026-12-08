@@ -12,6 +12,7 @@ import type {
   ProjectDetail,
   ReadingSession,
   NetworkReport,
+  ProgressSummary,
   RuntimeInfo,
   RuntimeLocation,
   RuntimeProgress,
@@ -102,6 +103,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getProgress: () => request<ProgressSummary>("/api/progress"),
+
   health: () =>
     request<{
       status: string;

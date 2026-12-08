@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { LibraryPage } from "@/pages/LibraryPage";
+import { ProgressPage } from "@/pages/ProgressPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ReadingPage } from "@/pages/ReadingPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -44,6 +45,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<LibraryPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/progress" element={<ProgressPage />} />
         <Route path="/projects/:projectId" element={<ProjectPage />} />
         <Route path="/projects/:projectId/read/:sessionId" element={<ReadingPage />} />
         <Route

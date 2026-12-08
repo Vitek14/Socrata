@@ -11,7 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
-from app.api.routes import llm, projects, sessions, settings as settings_routes
+from app.api.routes import (
+    llm,
+    progress,
+    projects,
+    sessions,
+    settings as settings_routes,
+)
 from app.core.config import API_VERSION, settings
 from app.core.db import create_db_and_tables
 
@@ -81,6 +87,7 @@ app.include_router(projects.router)
 app.include_router(sessions.router)
 app.include_router(llm.router)
 app.include_router(settings_routes.router)
+app.include_router(progress.router)
 
 
 @app.get("/api/health", tags=["meta"])

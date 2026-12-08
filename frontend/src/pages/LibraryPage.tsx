@@ -138,9 +138,14 @@ export function LibraryPage() {
         title="Socrata"
         subtitle="Upload a paper or book chapter, get a study plan, and be questioned on what you read."
         actions={
-          <Button variant="outline" onClick={() => navigate("/settings")}>
-            Settings
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => navigate("/progress")}>
+              Progress
+            </Button>
+            <Button variant="outline" onClick={() => navigate("/settings")}>
+              Settings
+            </Button>
+          </>
         }
       >
         <LlmNotice />

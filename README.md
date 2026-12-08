@@ -180,6 +180,10 @@ curl http://localhost:8000/api/llm/ping    # one-token round trip
 5. **Gaps** — anything you admitted to not understanding is captured
    automatically in the *Gaps* space, grouped by chapter. You can also add gaps
    by hand.
+6. **Progress** — *Progress* on the library screen counts what has been
+   covered: objectives demonstrated out of the total, chapters finished, gaps
+   open and resolved, the last two weeks of activity and a study streak. Every
+   number comes from what the app already recorded — no estimated minutes.
 
 ### Reading
 
@@ -520,9 +524,17 @@ The SSE stream emits `meta`, `delta`, `turn`, `done` and `error` events. Each
   headings and persisted on the chapter. They are the stopping criterion.
 * **Coverage.** The tutor emits `[[COVERED:0,2]]` when the student demonstrates
   an objective. Every objective covered closes the dialogue.
-* **Turn budget.** `SOCRATIC_MAX_TURNS` (default 6) caps the number of
-  questions. When the budget is exhausted the dialogue closes with a summary.
-* **Explicit close.** The tutor may close early with `[[STATUS:close]]`.
+* **Turn budget.** `SOCRATIC_MAX_TURNS` (default 6) is a floor, not the whole
+  budget: the dialogue gets at least two turns per objective, up to 30. When
+  the budget is exhausted the dialogue closes with a summary.
+* **Explicit close.** The tutor may write `[[STATUS:close]]`, but the close is
+  checked: while objectives remain and turns are left, the dialogue continues
+  instead of ending, and the prompt is told which objectives are still open.
+* **Language.** *Settings → Dialogue → Language of the questions* sets the
+  language the questions come back in. The default follows the document: the
+  language is detected from the chapter text (Russian, Ukrainian, English,
+  German, …) and named in the prompt, because leaving it to the model meant
+  English every time.
 
 ---
 
