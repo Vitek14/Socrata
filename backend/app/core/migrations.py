@@ -30,6 +30,7 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("app_settings", "mineru_local", "BOOLEAN DEFAULT TRUE"),
     ("app_settings", "projects_dir", "VARCHAR"),
     ("app_settings", "documents_dir", "VARCHAR"),
+    ("app_settings", "socratic_language", "VARCHAR"),
 ]
 
 # Values for rows that existed before a column was added.
@@ -40,6 +41,7 @@ BACKFILL: list[tuple[str, str, str]] = [
     ("app_settings", "mineru_tier", "'standard'"),
     ("app_settings", "projects_dir", "''"),
     ("app_settings", "documents_dir", "''"),
+    ("app_settings", "socratic_language", "'auto'"),
 ]
 
 

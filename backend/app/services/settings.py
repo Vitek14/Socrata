@@ -58,6 +58,7 @@ def get_settings_row(db: Session) -> AppSettings:
         extractor_device=env_settings.extractor_device,
         mineru_tier=env_settings.mineru_tier,
         mineru_local=True,
+        socratic_language=env_settings.socratic_language,
         projects_dir="",
         documents_dir="",
     )

@@ -92,7 +92,15 @@ def health() -> dict[str, object]:
         "library_dir": str(_library_dir()),
         "llm_base_url": settings.llm_base_url,
         "llm_model": settings.llm_model or None,
+        "llm_configured": _llm_ready()[0],
+        "llm_detail": _llm_ready()[1],
     }
+
+
+def _llm_ready() -> tuple[bool, str]:
+    from app.services import llm_client
+
+    return llm_client.readiness()
 
 
 def _library_dir() -> Path:

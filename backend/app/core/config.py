@@ -191,6 +191,9 @@ class Settings(BaseSettings):
 
     # --- Socratic dialogue ---------------------------------------------
     socratic_max_turns: int = 6
+    #: The language the questions are asked in.  "auto" follows the
+    #: document; anything else is what the user chose.
+    socratic_language: str = "auto"
     socratic_min_turns: int = 2
     # Characters of chapter text sent to the LLM for the dialogue.
     socratic_context_chars: int = 12000

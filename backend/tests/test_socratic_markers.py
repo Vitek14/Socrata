@@ -8,8 +8,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services.socratic import (  # noqa: E402
+    DialogueState,
     TurnResult,
     _consume_marker,
+    _finalize,
     _is_assessment,
     _is_duplicate,
     _strip_markers,
@@ -149,12 +151,43 @@ def test_duplicate_detection() -> None:
     )
 
 
+def test_closing_needs_every_objective() -> None:
+    def state(covered: list[int], turn: int = 1, objectives: int = 3) -> DialogueState:
+        return DialogueState(
+            session_id=1,
+            project_id=1,
+            chapter_id=1,
+            turn=turn,
+            max_turns=10,
+            objectives=[f"objective {i}" for i in range(objectives)],
+            covered=list(covered),
+            history=[],
+        )
+
+    # Two of six objectives is not a finished chapter.
+    early = TurnResult(status="close", text="We are moving on to the next chapter.")
+    _finalize(state([0, 1], objectives=6), early)
+    check("closing early does not end the dialogue", not early.done, str(early.done))
+    check("closing early keeps asking", early.status == "ask", early.status)
+
+    # All of them: the close stands.
+    done = TurnResult(status="close", text="That covers the chapter.")
+    _finalize(state([0, 1, 2]), done)
+    check("closing when every objective is covered ends it", done.done)
+
+    # Out of turns: the dialogue ends whether the model asked to or not.
+    spent = TurnResult(status="ask", text="One last question.")
+    _finalize(state([0], turn=9), spent)
+    check("the turn budget still ends it", spent.done)
+
+
 if __name__ == "__main__":
     test_marker_variants()
     test_strip_markers()
     test_assessment_filter()
     test_answer_gap_detection()
     test_duplicate_detection()
+    test_closing_needs_every_objective()
     print()
     if failures:
         print(f"{len(failures)} FAILURES: {failures}")

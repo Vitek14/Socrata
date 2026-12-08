@@ -55,6 +55,11 @@ class AppSettings(SQLModel, table=True):
     # minerU only: run its own local server instead of the remote service.
     mineru_local: bool = Field(default=True)
 
+    # --- Socratic dialogue ----------------------------------------------
+    # The language the questions are asked in: "auto" follows the document,
+    # anything else is an ISO code ("ru") or a name ("Russian").
+    socratic_language: str = Field(default="auto")
+
     # --- Storage --------------------------------------------------------
     # Where project files are written.  Empty means the storage volume.
     projects_dir: str = ""

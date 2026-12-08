@@ -69,6 +69,9 @@ SYSTEM_PROMPT = """You are Socrata, a Socratic tutor in a study companion app.
 
 Rules you MUST follow:
 - You never lecture and never summarize the material for the student.
+- You keep going until EVERY learning objective has been demonstrated, or \
+the turn budget runs out. Writing [[STATUS:close]] while objectives remain is \
+a mistake: end only when the list of objectives still to cover is empty.
 - You ask ONE probing question at a time. Questions are open-ended and test \
 understanding, not recall of wording.
 - You adapt to the student's answer: build on what they said, or re-ask in a \
@@ -133,6 +136,9 @@ class DialogueState:
     covered: list[int]
     history: list[dict[str, str]]
     session_text: str = ""
+    #: The language the questions are asked in: "auto" follows the chapter,
+    #: anything else is an ISO code or an English language name.
+    language: str = "auto"
 
 
 def ensure_objectives(
@@ -209,8 +215,17 @@ def build_state(
     session_text: str = "",
 ) -> DialogueState:
     objectives = ensure_objectives(db, chapter, plan_objectives)
-    limit = max_turns or settings.socratic_max_turns
-    limit = max(1, min(limit, 20))
+
+    # One question per objective is not enough to demonstrate six of them:
+    # the model needs room to come back to one it did not get an answer for.
+    wanted = max_turns or settings.socratic_max_turns
+    limit = max(wanted, len(objectives) * 2)
+    limit = max(1, min(limit, 30))
+
+    from app.services import settings as settings_service
+
+    row = settings_service.get_settings_row(db)
+    language = (row.socratic_language or settings.socratic_language or "auto").strip()
 
     history: list[dict[str, str]] = []
     for message in db.exec(
@@ -228,6 +243,7 @@ def build_state(
         covered=_covered_from_messages(db, reading_session.id or 0),
         history=history,
         session_text=session_text,
+        language=language,
     )
 
 
@@ -354,6 +370,10 @@ def system_message(
         f"{index}. {objective}" for index, objective in enumerate(state.objectives)
     )
     covered_block = ", ".join(str(i) for i in state.covered) or "none"
+    remaining = [i for i in range(len(state.objectives)) if i not in state.covered]
+    remaining_block = (
+        ", ".join(str(i) for i in remaining) if remaining else "none — every one is done"
+    )
 
     context, passages = build_context(
         state, chapter, state.session_text, student_message
@@ -370,17 +390,66 @@ def system_message(
 
     prompt = (
         f"{SYSTEM_PROMPT}\n\n"
+        f"{_language_rule(state.language)}\n"
         f"Learning objectives for this chapter:\n{objectives_block}\n\n"
         f"Objectives already demonstrated by the student: {covered_block}\n"
+        f"Objectives still to cover: {remaining_block} — you may only write "
+        "[[STATUS:close]] when this line says every one is done.\n"
         f"Chapter title: {chapter.title}\n"
         f"Chapter pages: {chapter.start_page}-{chapter.end_page}\n\n"
         f"{source_note}\n"
         f"---\n{context}\n---\n"
         f"Maximum remaining questions before you must close: "
         f"{max(0, state.max_turns - state.turn)}.\n"
-        "Start with the first probing question now."
     )
+
+    if state.turn == 0:
+        prompt += "Start with the first probing question now."
+    elif remaining:
+        prompt += (
+            "Continue with a question about objective "
+            f"{remaining[0]}, or about what the student just said."
+        )
+
     return prompt, passages
+
+
+#: ISO codes the settings screen offers, so the prompt can name the
+#: language instead of passing a two-letter code to the model.
+LANGUAGE_NAMES = {
+    "en": "English",
+    "ru": "Russian",
+    "uk": "Ukrainian",
+    "de": "German",
+    "fr": "French",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "pl": "Polish",
+    "tr": "Turkish",
+    "zh": "Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "ar": "Arabic",
+    "hi": "Hindi",
+}
+
+
+def _language_rule(language: str) -> str:
+    """How to say which language to ask in, without guessing at the value."""
+    language = (language or "auto").strip()
+    if language.lower() in ("", "auto", "document", "same"):
+        return (
+            "Language: ask your questions in the language of the chapter "
+            "content above, whatever it is."
+        )
+
+    named = LANGUAGE_NAMES.get(language.lower(), language)
+    return (
+        f"Language: ask your questions and write your closing remarks in "
+        f"{named}, even though this instruction and the chapter may be in "
+        "another language."
+    )
 
 
 def stream_turn(
@@ -489,10 +558,21 @@ def _finalize(state: DialogueState, result: TurnResult) -> None:
         if index not in state.covered:
             state.covered.append(index)
 
-    if result.status == "close":
-        result.done = True
-        result.summary = result.text
-    elif state.turn + 1 >= state.max_turns:
+    remaining = [i for i in range(len(state.objectives)) if i not in state.covered]
+
+    if result.status == "close" and remaining and state.turn + 1 < state.max_turns:
+        # The model wanted to finish with objectives still open.  Saying
+        # "moving on to the next chapter" there is how a dialogue ends after
+        # two of six objectives; the turn continues instead.
+        logger.warning(
+            "session %s tried to close with objectives %s still open",
+            state.session_id,
+            remaining,
+        )
+        result.status = "ask"
+        result.done = False
+        result.summary = ""
+    elif result.status == "close" or state.turn + 1 >= state.max_turns:
         result.done = True
         result.summary = result.text
 

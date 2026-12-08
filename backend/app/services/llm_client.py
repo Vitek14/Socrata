@@ -94,6 +94,44 @@ def reset_client() -> None:
     _client = None
 
 
+#: Providers that answer without an API key.  Everything else needs one.
+KEYLESS_PROVIDERS = ("llamacpp", "local", "ollama", "vllm", "lmstudio", "")
+
+
+def readiness() -> tuple[bool, str]:
+    """Whether the model is set up and reachable enough to ask questions.
+
+    A missing key, a missing address or a local server that is not running
+    all look the same from the app: questions never come back.  Saying so
+    before the first dialogue is better than a timeout afterwards.
+    """
+    try:
+        config = current_config()
+    except Exception as error:
+        return False, f"The model settings could not be read: {error}"
+
+    if not (config.base_url or "").strip():
+        return False, (
+            "No model address is set. Choose a provider in the settings, or "
+            "point it at a local llama.cpp or Ollama server."
+        )
+
+    provider = (config.provider or "").strip().lower()
+    if provider not in KEYLESS_PROVIDERS and not (config.api_key or "").strip():
+        return False, (
+            f"{provider} needs an API key, and none is saved. Add one in the "
+            "settings."
+        )
+
+    if not (config.model or "").strip():
+        return False, (
+            'No model is chosen. Press "Retrieve models" in the settings, '
+            "or type the id your server serves."
+        )
+
+    return True, ""
+
+
 def model_name() -> str:
     """The model id sent to the provider.
 
