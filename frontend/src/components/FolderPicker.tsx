@@ -92,7 +92,7 @@ export function FolderPicker({
             {listing.isLoading ? (
               <p className="px-2 py-2 text-xs text-muted-foreground">Loading…</p>
             ) : listing.isError ? (
-              <p className="px-2 py-2 text-xs text-red-600">
+              <p className="px-2 py-2 text-xs text-red-600 dark:text-red-400">
                 {(listing.error as Error).message}
               </p>
             ) : (listing.data?.directories.length ?? 0) === 0 ? (

@@ -90,9 +90,12 @@ export function StatusBadge({ status }: { status: string }) {
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-        variant === "success" && "bg-emerald-100 text-emerald-800",
-        variant === "destructive" && "bg-red-100 text-red-800",
-        variant === "warning" && "bg-amber-100 text-amber-800",
+        variant === "success" &&
+          "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+        variant === "destructive" &&
+          "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
+        variant === "warning" &&
+          "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
         variant === "secondary" && "bg-secondary text-secondary-foreground",
       )}
     >
@@ -104,7 +107,7 @@ export function StatusBadge({ status }: { status: string }) {
 export function ErrorNote({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
-    <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+    <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
       {children}
     </div>
   );

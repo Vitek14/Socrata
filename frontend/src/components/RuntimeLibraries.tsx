@@ -133,7 +133,7 @@ export function RuntimeLibraries() {
       </CardHeader>
       <CardContent className="space-y-4">
         {stale ? (
-          <p className="text-sm text-red-600">
+          <p className="text-sm text-red-600 dark:text-red-400">
             This backend is older than this screen, so it has no settings for
             the libraries' folder or for a build that is already downloaded.
             Rebuild the backend binary (see “Building a release” in the README)
@@ -146,7 +146,7 @@ export function RuntimeLibraries() {
         ) : null}
 
         {runtime.isError && !stale ? (
-          <p className="text-sm text-red-600">
+          <p className="text-sm text-red-600 dark:text-red-400">
             {(runtime.error as Error).message}
           </p>
         ) : null}
@@ -157,8 +157,8 @@ export function RuntimeLibraries() {
               <span
                 className={
                   status.torch_available
-                    ? "rounded-full bg-emerald-950 px-2 py-0.5 text-xs text-emerald-300"
-                    : "rounded-full bg-amber-950 px-2 py-0.5 text-xs text-amber-300"
+                    ? "rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                 }
               >
                 {status.torch_available ? "Installed" : "Not installed"}
@@ -267,8 +267,8 @@ export function RuntimeLibraries() {
               <div
                 className={
                   failed
-                    ? "rounded-md border border-red-900 bg-red-950/40 p-3 text-sm text-red-300"
-                    : "rounded-md border border-emerald-900 bg-emerald-950/40 p-3 text-sm text-emerald-300"
+                    ? "rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                    : "rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
                 }
               >
                 <p className="whitespace-pre-wrap">{note}</p>
@@ -339,7 +339,7 @@ export function RuntimeLibraries() {
               )}
 
               {folder && !folder.writable ? (
-                <p className="text-sm text-red-600">
+                <p className="text-sm text-red-600 dark:text-red-400">
                   That folder cannot be written to, so a download would fail.
                   Choose another one.
                 </p>

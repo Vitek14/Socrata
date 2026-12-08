@@ -211,7 +211,7 @@ export function SettingsPage() {
     >
       {save.isError ? <ErrorNote>{(save.error as Error).message}</ErrorNote> : null}
       {save.isSuccess && !save.isPending ? (
-        <p className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
+        <p className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
           Settings saved.
         </p>
       ) : null}
@@ -563,8 +563,8 @@ export function SettingsPage() {
                       <span
                         className={
                           info.models_present
-                            ? "text-emerald-700"
-                            : "text-amber-700"
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-amber-700 dark:text-amber-400"
                         }
                       >
                         {info.models_present
@@ -617,10 +617,10 @@ export function SettingsPage() {
                   </div>
                 ))}
                 {downloadModels.isSuccess ? (
-                  <p className="text-emerald-700">{downloadModels.data.detail}</p>
+                  <p className="text-emerald-700 dark:text-emerald-400">{downloadModels.data.detail}</p>
                 ) : null}
                 {downloadModels.isError ? (
-                  <p className="text-red-600">
+                  <p className="text-red-600 dark:text-red-400">
                     {(downloadModels.error as Error).message}
                   </p>
                 ) : null}
@@ -883,7 +883,7 @@ export function SettingsPage() {
               </p>
               {capabilities.data?.api_version != null &&
               capabilities.data.api_version < BACKEND_API_VERSION ? (
-                <p className="text-xs text-amber-600">
+                <p className="text-xs text-amber-600 dark:text-amber-400">
                   This backend is older than the app. Rebuild the backend
                   binary and install again, or some settings will answer “Not
                   Found”.
@@ -905,8 +905,8 @@ export function SettingsPage() {
                     className={cn(
                       "rounded-full px-2 py-0.5 text-xs",
                       desktopBackend.data?.ready
-                        ? "bg-emerald-950 text-emerald-300"
-                        : "bg-amber-950 text-amber-300",
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
                     )}
                   >
                     {desktopBackend.data?.ready ? "Running" : "Not running"}

@@ -36,8 +36,8 @@ export function RuntimeNotice() {
   const suggested = gpu ? "cu124" : "cpu";
 
   return (
-    <div className="rounded-lg border border-amber-800 bg-amber-950/40 p-4">
-      <p className="text-sm font-medium text-amber-200">
+    <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
+      <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
         The extraction libraries are not installed
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
@@ -69,13 +69,13 @@ export function RuntimeNotice() {
       </div>
 
       {install.isSuccess ? (
-        <p className="mt-3 text-sm text-emerald-300">
+        <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">
           {install.data.detail} Restart Socrata for it to take effect.
         </p>
       ) : null}
 
       {install.isError ? (
-        <p className="mt-3 text-sm text-red-400">
+        <p className="mt-3 text-sm text-red-600 dark:text-red-400">
           {(install.error as Error).message}
         </p>
       ) : null}
