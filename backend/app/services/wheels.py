@@ -19,8 +19,10 @@ import email.parser
 import logging
 import re
 import shutil
+import ssl
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -36,24 +38,61 @@ logger = logging.getLogger(__name__)
 PYTHON_TAG = f"cp{sys.version_info.major}{sys.version_info.minor}"
 
 
+def _machine() -> str:
+    """The architecture this interpreter runs on."""
+    import platform
+
+    return platform.machine().lower()
+
+
+def _is_arm() -> bool:
+    return _machine() in ("arm64", "aarch64")
+
+
 def _platform_tags() -> tuple[str, ...]:
-    """The platform part of the wheel tags that work here.
-
-    A wheel is built for one platform, and the Linux and Windows builds
-    of torch need different libraries, so only the tags for the machine
-    the app is running on are accepted.
-    """
-    import sys
-
+    """The platform part of the wheel tags that work here, for messages."""
     if sys.platform == "win32":
-        return ("win_amd64",)
+        return ("win_arm64",) if _is_arm() else ("win_amd64", "win32")
 
     if sys.platform == "darwin":
-        return ("macosx_11_0_arm64", "macosx_10_9_x86_64")
+        if _is_arm():
+            return ("macosx_11_0_arm64",)
+        return ("macosx_10_9_x86_64", "macosx_11_0_x86_64")
 
-    # Linux.  The manylinux tag carries the glibc version, so the first
-    # part is matched on its own.
+    if _is_arm():
+        return ("manylinux", "linux_aarch64")
     return ("manylinux", "linux_x86_64")
+
+
+def _matches_platform(tag: str) -> bool:
+    """Whether a wheel's platform tag runs on this machine.
+
+    The architecture at the end is what matters: the Linux index lists
+    ``linux_x86_64`` and ``manylinux_2_28_aarch64`` side by side, and
+    matching "manylinux" on its own was enough to pick the aarch64 wheel
+    on an ordinary x86-64 machine.
+    """
+    tag = tag.lower()
+    arm = _is_arm()
+
+    if sys.platform == "win32":
+        if arm:
+            return tag == "win_arm64"
+        return tag in ("win_amd64", "win32")
+
+    if sys.platform == "darwin":
+        if not tag.startswith("macosx"):
+            return False
+        return tag.endswith("arm64") if arm else tag.endswith("x86_64")
+
+    if tag in ("linux_aarch64", "linux_x86_64"):
+        return tag.endswith("aarch64") == arm
+
+    if tag.startswith(("manylinux", "musllinux")):
+        # The manylinux tag carries the glibc version in the middle.
+        return tag.endswith("aarch64") if arm else tag.endswith("x86_64")
+
+    return False
 
 
 def _filename(link: str) -> str:
@@ -87,7 +126,7 @@ def _is_compatible(filename: str) -> bool:
     if python_tag != PYTHON_TAG and "abi3" not in python_tag:
         return False
 
-    return any(marker in platform for marker in _platform_tags())
+    return _matches_platform(platform)
 
 
 @dataclass
@@ -171,9 +210,58 @@ def _request(url: str) -> urllib.request.Request:
     )
 
 
+def _ssl_context() -> "ssl.SSLContext | None":
+    """A context that trusts the certificates of the machine we run on.
+
+    A frozen build carries its own OpenSSL, whose compiled-in CA directory
+    is the one from the machine it was compiled on.  When that directory
+    is absent on the user's machine, every HTTPS request fails to verify —
+    which used to look exactly like "that package does not exist".
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        logger.debug("No certificate bundle, using the system one", exc_info=True)
+        return None
+
+
+def _open(url: str, timeout: float):
+    """Open a URL, with the failure spelled out."""
+    try:
+        return urllib.request.urlopen(
+            _request(url), timeout=timeout, context=_ssl_context()
+        )
+    except urllib.error.HTTPError:
+        # A status the caller has to interpret: 404 means "not here".
+        raise
+    except urllib.error.URLError as error:
+        raise RuntimeError(_reason(url, error)) from error
+    except ssl.SSLError as error:
+        raise RuntimeError(_reason(url, error)) from error
+
+
+def _reason(url: str, error: Exception) -> str:
+    """Why a URL could not be opened, in words a user can act on."""
+    reason = getattr(error, "reason", error)
+    text = str(reason)
+
+    if "CERTIFICATE_VERIFY_FAILED" in text or isinstance(
+        reason, ssl.SSLError
+    ):
+        return (
+            f"{url} could not be verified over HTTPS ({text}). The "
+            "certificates of this machine are not the ones the build "
+            "expects; a proxy is the usual cause."
+        )
+
+    return f"{url} could not be opened: {text}"
+
+
 def _read(url: str, timeout: float = 60.0) -> bytes:
     """Fetch a URL into memory."""
-    with urllib.request.urlopen(_request(url), timeout=timeout) as response:
+    with _open(url, timeout) as response:
         return response.read()
 
 
@@ -189,7 +277,7 @@ def _download(
     beside the unpacked copy is a way to run out of it.  ``on_bytes`` is
     told how far it got, so the screen can show a bar.
     """
-    with urllib.request.urlopen(_request(url), timeout=timeout) as response:
+    with _open(url, timeout) as response:
         total = int(response.headers.get("Content-Length") or 0)
         done = 0
 
@@ -304,12 +392,24 @@ def _find_wheel(
     indexes: list[str],
 ) -> Wheel:
     """Find the best wheel for a package on the indexes."""
+    problems: list[str] = []
+
     for index in indexes:
         url = f"{index.rstrip('/')}/{package.replace('-', '_')}/"
         try:
             html = _read(url).decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as error:
+            # The index answered; the package simply is not there.
+            logger.debug("%s: HTTP %s", url, error.code)
+            if error.code != 404:
+                problems.append(f"{url}: HTTP {error.code}")
+            continue
         except Exception as error:
-            logger.debug("Could not read %s: %s", url, error)
+            # A network or TLS failure is not the same as "no such package",
+            # and saying nothing about it sends people looking for a wheel
+            # that is right there in their browser.
+            logger.warning("Could not read %s: %s", url, error)
+            problems.append(str(error))
             continue
 
         candidates = []
@@ -355,11 +455,18 @@ def _find_wheel(
             metadata_url=metadata_url,
         )
 
-    raise IndexError_(
+    looked_for = f"{PYTHON_TAG} on {sys.platform}-{_machine()}"
+
+    message = (
         f"no wheel for {package}"
         + (f" {version}" if version else "")
-        + f" was found on {', '.join(indexes)}"
+        + f" for {looked_for} was found on {', '.join(indexes)}"
     )
+
+    if problems:
+        message += ". The indexes could not be read: " + "; ".join(problems)
+
+    raise IndexError_(message)
 
 
 def _wheel_metadata(path: Path) -> list[str]:

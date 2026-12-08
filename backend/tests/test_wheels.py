@@ -52,12 +52,17 @@ def test_platform_tags() -> None:
     # The wheel for this machine must be accepted.
     import sys as _sys
 
+    # The tag of the interpreter running the tests, so this works on
+    # whichever Python the app is built with.
+    tag = wheels.PYTHON_TAG
+    other = "cp310" if tag != "cp310" else "cp311"
+
     if _sys.platform == "win32":
-        good = "torch-2.6.0+cpu-cp312-cp312-win_amd64.whl"
-        bad = "torch-2.6.0+cpu-cp312-cp312-manylinux_2_17_x86_64.whl"
+        good = f"torch-2.6.0+cpu-{tag}-{tag}-win_amd64.whl"
+        bad = f"torch-2.6.0+cpu-{tag}-{tag}-manylinux_2_17_x86_64.whl"
     else:
-        good = "torch-2.6.0+cpu-cp312-cp312-manylinux_2_17_x86_64.whl"
-        bad = "torch-2.6.0+cpu-cp312-cp312-win_amd64.whl"
+        good = f"torch-2.6.0+cpu-{tag}-{tag}-manylinux_2_17_x86_64.whl"
+        bad = f"torch-2.6.0+cpu-{tag}-{tag}-win_amd64.whl"
 
     check(wheels._is_compatible(good), "the wheel for this machine is accepted")
     check(not wheels._is_compatible(bad), "a wheel for another machine is refused")
@@ -66,9 +71,31 @@ def test_platform_tags() -> None:
         "a pure Python wheel is accepted",
     )
     check(
-        not wheels._is_compatible("torch-2.6.0+cpu-cp310-cp310-win_amd64.whl"),
+        not wheels._is_compatible(f"torch-2.6.0+cpu-{other}-{other}-win_amd64.whl"),
         "a wheel for another Python is refused",
     )
+
+    # The Linux index lists the x86_64 and the aarch64 wheels side by side.
+    # Matching "manylinux" on its own was enough to choose the aarch64 one
+    # on an ordinary machine, which is a wheel that cannot be loaded.
+    if _sys.platform not in ("win32", "darwin") and wheels._machine() in (
+        "x86_64",
+        "amd64",
+    ):
+        check(
+            not wheels._matches_platform("manylinux_2_28_aarch64"),
+            "an aarch64 Linux wheel is refused on x86-64",
+        )
+        check(
+            wheels._matches_platform("manylinux_2_28_x86_64"),
+            "an x86-64 manylinux wheel is accepted",
+        )
+        check(
+            not wheels._is_compatible(
+                f"torch-2.6.0+cpu-{tag}-{tag}-manylinux_2_28_aarch64.whl"
+            ),
+            "no aarch64 wheel is chosen for this machine",
+        )
 
 
 def test_requirement_parsing() -> None:

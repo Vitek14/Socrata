@@ -14,6 +14,36 @@ API_VERSION = 4
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
+
+def _trust_the_network() -> None:
+    """Point HTTPS at the certificate bundle that ships with the app.
+
+    A frozen build carries its own OpenSSL, whose compiled-in CA directory
+    is the one from the machine it was compiled on.  Where that directory
+    does not exist — which is most user machines — every HTTPS request
+    fails to verify, and a download reads as "that package does not
+    exist".  Naming the bundle explicitly settles it for urllib, requests,
+    httpx and huggingface_hub at once.
+
+    An environment variable that is already set is left alone: someone
+    behind a corporate proxy knows better than certifi does.
+    """
+    try:
+        import certifi
+    except Exception:
+        return
+
+    try:
+        bundle = certifi.where()
+    except Exception:
+        return
+
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        os.environ.setdefault(name, bundle)
+
+
+_trust_the_network()
+
 # A frozen build unpacks into a temporary folder that is wiped when it
 # exits, and it usually starts from a folder it cannot write to: an
 # AppImage mounts itself read-only, and the Windows installer puts the app
