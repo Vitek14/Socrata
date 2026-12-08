@@ -393,11 +393,13 @@ def _find_wheel(
 ) -> Wheel:
     """Find the best wheel for a package on the indexes."""
     problems: list[str] = []
+    pages_read = 0
 
     for index in indexes:
         url = f"{index.rstrip('/')}/{package.replace('-', '_')}/"
         try:
             html = _read(url).decode("utf-8", errors="ignore")
+            pages_read += 1
         except urllib.error.HTTPError as error:
             # The index answered; the package simply is not there.
             logger.debug("%s: HTTP %s", url, error.code)
@@ -453,6 +455,17 @@ def _find_wheel(
             version=_parse_filename(filename)[1],
             url=wheel_url,
             metadata_url=metadata_url,
+        )
+
+    if problems and pages_read == 0:
+        # Nothing could be fetched at all: that is a network, not a package.
+        raise IndexError_(
+            f"{package} could not be looked up, because the package indexes "
+            "could not be read: "
+            + "; ".join(problems)
+            + ". This is a connection problem. If this machine reaches the "
+            "internet through a proxy, set HTTPS_PROXY before starting "
+            "Socrata."
         )
 
     looked_for = f"{PYTHON_TAG} on {sys.platform}-{_machine()}"

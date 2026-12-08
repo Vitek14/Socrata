@@ -11,6 +11,7 @@ import type {
   ProjectBrief,
   ProjectDetail,
   ReadingSession,
+  NetworkReport,
   RuntimeInfo,
   RuntimeLocation,
   RuntimeProgress,
@@ -241,6 +242,9 @@ export const api = {
 
   // The install answers 200 even when it failed, with the reason in
   // `detail`, so a failure is raised here instead of being painted green.
+  checkDownloadSources: () =>
+    request<NetworkReport>("/api/settings/runtime/network"),
+
   getRuntimeProgress: () =>
     request<RuntimeProgress>("/api/settings/runtime/progress"),
 

@@ -241,6 +241,27 @@ export interface RuntimeInfo {
   location: RuntimeLocation;
 }
 
+/** One step of a network test. */
+export interface NetworkStep {
+  step: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** The result of testing one download source. */
+export interface NetworkSource {
+  label: string;
+  url: string;
+  host: string;
+  ok: boolean;
+  steps: NetworkStep[];
+}
+
+export interface NetworkReport {
+  sources: NetworkSource[];
+  summary: string;
+}
+
 /** What the install in flight is doing. */
 export interface RuntimeProgress {
   active: boolean;

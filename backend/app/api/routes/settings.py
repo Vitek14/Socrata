@@ -17,6 +17,7 @@ from app.services import providers
 from app.services import settings as settings_service
 from app.services import extraction as extraction_service
 from app.services import hardware
+from app.services import network
 from app.services import extractor_info
 from app.services import runtime
 from app.services.extraction import detect_devices, mineru_available
@@ -214,6 +215,16 @@ def runtime_remove() -> dict[str, object]:
     """Remove the installed extraction libraries."""
     result = runtime.remove()
     return {**result, "status": runtime.status().as_dict()}
+
+
+@router.get("/runtime/network")
+def runtime_network() -> dict[str, object]:
+    """Test whether the places the app downloads from can be reached.
+
+    A failed install says "no wheel found" whether the package is missing
+    or the network is; this answers which, step by step.
+    """
+    return network.check_sources()
 
 
 @router.get("/runtime/progress")

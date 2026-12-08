@@ -76,6 +76,10 @@ export function RuntimeLibraries() {
     },
   });
 
+  const checkNetwork = useMutation({
+    mutationFn: api.checkDownloadSources,
+  });
+
   const saveLocation = useMutation({
     mutationFn: (path: string) => api.setRuntimeLocation(path),
     onSuccess: async (result) => {
@@ -252,7 +256,57 @@ export function RuntimeLibraries() {
                   Remove all builds
                 </Button>
               ) : null}
+
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => checkNetwork.mutate()}
+                disabled={checkNetwork.isPending}
+              >
+                {checkNetwork.isPending
+                  ? "Testing…"
+                  : "Test the connection"}
+              </Button>
             </div>
+
+            {checkNetwork.data ? (
+              <div className="space-y-1.5 rounded-md border border-border bg-muted/40 p-3 text-xs">
+                <p className="font-medium">{checkNetwork.data.summary}</p>
+                <ul className="space-y-1">
+                  {checkNetwork.data.sources.map((source) => (
+                    <li key={source.url}>
+                      <span
+                        className={
+                          source.ok
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-red-600 dark:text-red-400"
+                        }
+                      >
+                        {source.ok ? "✓" : "✕"} {source.label}
+                      </span>{" "}
+                      <span className="text-muted-foreground">
+                        ({source.host})
+                      </span>
+                      {!source.ok ? (
+                        <ul className="ml-4 text-muted-foreground">
+                          {source.steps.map((step) => (
+                            <li key={step.step}>
+                              {step.ok ? "·" : "✕"} {step.step}: {step.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {checkNetwork.isError ? (
+              <p className="text-sm text-red-600 dark:text-red-400">
+                {(checkNetwork.error as Error).message}
+              </p>
+            ) : null}
 
             {alreadyHere && !inUse ? (
               <p className="text-xs text-muted-foreground">
