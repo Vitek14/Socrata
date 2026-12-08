@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/api/client";
 import type { ChunkSize } from "@/api/types";
+import { openExternal } from "@/lib/desktop";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -154,7 +155,7 @@ export function ProjectPage() {
           </Button>
           <Button
             variant="outline"
-            onClick={() => window.open(api.originalDocumentUrl(id), "_blank")}
+            onClick={() => void openExternal(api.originalDocumentUrl(id))}
             title="Open the original PDF"
           >
             Original

@@ -127,6 +127,7 @@ export interface AppSettings {
   extractor_device: string;
   mineru_tier: string;
   mineru_local: boolean;
+  socratic_language: string;
   projects_dir: string;
   documents_dir: string;
   updated_at: string;
@@ -148,6 +149,7 @@ export interface SettingsUpdate {
   extractor_device?: string;
   mineru_tier?: string;
   mineru_local?: boolean;
+  socratic_language?: string;
   projects_dir?: string;
   documents_dir?: string;
 }

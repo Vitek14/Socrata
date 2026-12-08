@@ -29,17 +29,20 @@ export const FONTS = [
     id: "humanist",
     label: "Humanist",
     description: "A warmer, rounder sans for prose",
-    stack: '"Segoe UI", Optima, Candara, "Trebuchet MS", sans-serif',
+    stack: 'Candara, Optima, "Trebuchet MS", "Segoe UI", sans-serif',
   },
   {
     id: "scholar",
     label: "Scholar",
     description: "A traditional reading face",
-    stack: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
+    stack: '"Palatino Linotype", Palatino, "Book Antiqua", "Iowan Old Style", Georgia, serif',
   },
 ] as const;
 
-export type FontId = (typeof FONTS)[number]["id"];
+export type FontId = (typeof FONTS)[number]["id"] | "custom";
+
+/** A font name the user typed, used when the font is "custom". */
+export const CUSTOM_FONT_HINT = 'Any font installed here, e.g. "Literata"';
 
 /**
  * Ink colours for the reading surface.  Each one is a hue and lightness, so
@@ -74,10 +77,13 @@ const STORAGE_KEY = "socrata-appearance";
 export interface AppearanceState {
   theme: Theme;
   font: FontId;
+  /** The family used when `font` is "custom". */
+  customFont: string;
   ink: InkColorId;
   fontSize: FontSize;
   setTheme: (theme: Theme) => void;
   setFont: (font: FontId) => void;
+  setCustomFont: (font: string) => void;
   setInk: (ink: InkColorId) => void;
   setFontSize: (size: FontSize) => void;
   reset: () => void;
@@ -86,6 +92,7 @@ export interface AppearanceState {
 function readStored(): Partial<{
   theme: Theme;
   font: FontId;
+  customFont: string;
   ink: InkColorId;
   fontSize: FontSize;
 }> {
@@ -106,6 +113,7 @@ function persist(state: AppearanceState): void {
       JSON.stringify({
         theme: state.theme,
         font: state.font,
+        customFont: state.customFont,
         ink: state.ink,
         fontSize: state.fontSize,
       }),
@@ -120,6 +128,7 @@ const stored = readStored();
 export const useAppearanceStore = create<AppearanceState>((set, get) => ({
   theme: stored.theme ?? "system",
   font: stored.font ?? "serif",
+  customFont: stored.customFont ?? "",
   ink: stored.ink ?? "default",
   fontSize: stored.fontSize ?? "medium",
 
@@ -131,6 +140,10 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
     set({ font });
     persist(get());
   },
+  setCustomFont: (customFont: string) => {
+    set({ customFont });
+    persist(get());
+  },
   setInk: (ink) => {
     set({ ink });
     persist(get());
@@ -140,7 +153,13 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
     persist(get());
   },
   reset: () => {
-    set({ theme: "system", font: "serif", ink: "default", fontSize: "medium" });
+    set({
+      theme: "system",
+      font: "serif",
+      customFont: "",
+      ink: "default",
+      fontSize: "medium",
+    });
     persist(get());
   },
 }));
@@ -155,6 +174,7 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
 export function applyAppearance(state: {
   theme: Theme;
   font: FontId;
+  customFont?: string;
   ink: InkColorId;
   fontSize: FontSize;
 }): void {
@@ -167,8 +187,11 @@ export function applyAppearance(state: {
   const dark = state.theme === "dark" || (state.theme === "system" && prefersDark);
   root.classList.toggle("dark", dark);
 
+  const custom = (state.customFont ?? "").trim();
   const stack =
-    FONTS.find((entry) => entry.id === state.font)?.stack ?? FONTS[0].stack;
+    state.font === "custom" && custom
+      ? `"${custom}", ${FONTS[0].stack}`
+      : (FONTS.find((entry) => entry.id === state.font)?.stack ?? FONTS[0].stack);
   root.style.setProperty("--reading-font", stack);
   root.style.setProperty("--reading-size", FONT_SIZES[state.fontSize] ?? FONT_SIZES.medium);
 

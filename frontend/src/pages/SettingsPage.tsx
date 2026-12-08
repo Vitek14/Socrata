@@ -20,6 +20,7 @@ import {
 import {
   DEVICES,
   EXTRACTORS,
+  LANGUAGES,
   MINERU_TIERS,
   PROVIDERS,
   findExtractor,
@@ -661,6 +662,42 @@ export function SettingsPage() {
                 }
                 placeholder="Leave empty to keep documents with their project"
               />
+            </CardContent>
+          </Card>
+
+          {/* --- The dialogue ----------------------------------------- */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Dialogue</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor="socratic-language">
+                  Language of the questions
+                </label>
+                <select
+                  id="socratic-language"
+                  value={value("socratic_language", current.socratic_language)}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      socratic_language: event.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {LANGUAGES.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  The document is read as it is; this is only the language the
+                  questions and the closing remarks come back in. Save the
+                  settings to apply it.
+                </p>
+              </div>
             </CardContent>
           </Card>
 

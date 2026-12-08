@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, assetUrl } from "@/api/client";
 import { Layout, ErrorNote, Spinner } from "@/components/Layout";
 import { Markdown } from "@/components/Markdown";
+import { AppearanceControls } from "@/components/AppearanceControls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useShortcuts } from "@/hooks/useShortcuts";
@@ -15,6 +16,7 @@ export function ReadingPage() {
   const navigate = useNavigate();
   const [showText, setShowText] = useState(true);
   const [zen, setZen] = useState(false);
+  const [typePanel, setTypePanel] = useState(false);
 
   // Figures are served by the backend, not by the page; in the desktop app
   // that is a different origin, so their addresses need the API's prefix.
@@ -125,6 +127,12 @@ export function ReadingPage() {
             </div>
           ) : null}
 
+          {typePanel ? (
+            <div className="mb-8 rounded-lg border border-border bg-card p-5">
+              <AppearanceControls />
+            </div>
+          ) : null}
+
           {showText ? (
             <Markdown className="reading-surface leading-[1.8]">
               {chapter?.text ?? ""}
@@ -171,6 +179,13 @@ export function ReadingPage() {
         <>
           <Button variant="outline" onClick={() => setShowText((value) => !value)}>
             {showText ? "Hide text" : "Show text"}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setTypePanel((value) => !value)}
+            title="Typeface, size and colour"
+          >
+            Aa
           </Button>
           <Button variant="outline" onClick={() => setZen(true)}>
             Zen mode

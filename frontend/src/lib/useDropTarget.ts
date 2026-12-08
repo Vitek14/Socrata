@@ -14,10 +14,19 @@ import type { DragEvent } from "react";
  */
 export function useDropTarget({
   onFile,
+  onEmpty,
   accepts,
   disabled,
 }: {
   onFile: (file: File, advanced: boolean) => void;
+  /**
+   * Called when a drop carried no file at all.
+   *
+   * WebKitGTK — the webview on Linux — does not hand over the files of a
+   * dropped file, only the fact that something was dropped.  Without this
+   * the drop is silently lost; the caller can open the file picker instead.
+   */
+  onEmpty?: (advanced: boolean) => void;
   /** Whether a dropped file is one we want. */
   accepts?: (file: File) => boolean;
   disabled?: boolean;
@@ -72,12 +81,15 @@ export function useDropTarget({
       event.stopPropagation();
 
       const file = event.dataTransfer.files?.[0];
-      if (!file) return;
+      if (!file) {
+        onEmpty?.(event.shiftKey);
+        return;
+      }
       if (accepts && !accepts(file)) return;
 
       onFile(file, event.shiftKey);
     },
-    [accepts, disabled, onFile, reset],
+    [accepts, disabled, onFile, onEmpty, reset],
   );
 
   return {

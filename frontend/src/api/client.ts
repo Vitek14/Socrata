@@ -102,7 +102,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ status: string; llm_model: string | null }>("/api/health"),
+  health: () =>
+    request<{
+      status: string;
+      llm_model: string | null;
+      llm_configured?: boolean;
+      llm_detail?: string;
+    }>("/api/health"),
 
   listProjects: () => request<ProjectBrief[]>("/api/projects"),
 

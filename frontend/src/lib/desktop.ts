@@ -80,6 +80,27 @@ export async function pickFolder(defaultPath?: string): Promise<string | null> {
 }
 
 /**
+ * Open an address in whatever the machine uses for it.
+ *
+ * `window.open` does nothing inside the desktop webview — there is no tab
+ * to open — so the opener plugin is used there, which hands the address to
+ * the browser the machine already has.
+ */
+export async function openExternal(url: string): Promise<void> {
+  if (!isTauri()) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+
+  try {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } catch {
+    window.open(url, "_blank", "noopener");
+  }
+}
+
+/**
  * Whether the app is running inside the desktop shell.
  */
 export function isDesktop(): boolean {

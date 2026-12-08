@@ -21,9 +21,19 @@ interface Bubble {
  * them, so the UI cleans them up too.
  */
 function stripMarkers(text: string): string {
-  return text
+  const cleaned = text
     .replace(/\[\[(?:STATUS:(?:ask|close)|COVERED:\[[^\]]*\]|GAPS:\[[^\]]*\])\]\]/g, "")
     .trim();
+
+  // A marker that has not finished streaming yet would otherwise flash as
+  // raw "[[" text and vanish a moment later; hide the fragment until the
+  // rest of it arrives.
+  const unfinished = cleaned.lastIndexOf("[[");
+  if (unfinished !== -1 && cleaned.indexOf("]]", unfinished) === -1) {
+    return cleaned.slice(0, unfinished).trim();
+  }
+
+  return cleaned;
 }
 
 export function SocraticPage() {

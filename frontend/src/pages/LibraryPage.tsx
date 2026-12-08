@@ -5,6 +5,7 @@ import { api } from "@/api/client";
 import { Dropzone, isPdf, type DroppedFile } from "@/components/Dropzone";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { RuntimeNotice } from "@/components/RuntimeNotice";
+import { LlmNotice } from "@/components/LlmNotice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -110,6 +111,10 @@ export function LibraryPage() {
   // a game nobody should have to play.
   const { over, handlers } = useDropTarget({
     onFile: (file, advanced) => handleDrop({ file, advanced }),
+    // The Linux webview reports the drop but not the file; opening the
+    // picker is the only way to get the document, and it is what the user
+    // was about to do anyway.
+    onEmpty: () => fileInput.current?.click(),
     accepts: isPdf,
     disabled: upload.isPending,
   });
@@ -138,6 +143,7 @@ export function LibraryPage() {
           </Button>
         }
       >
+        <LlmNotice />
         <RuntimeNotice />
 
         <div className="grid gap-6 lg:grid-cols-[1fr_380px]">

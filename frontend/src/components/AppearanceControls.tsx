@@ -1,4 +1,5 @@
 import {
+  CUSTOM_FONT_HINT,
   FONTS,
   INK_COLORS,
   useAppearanceStore,
@@ -8,6 +9,7 @@ import {
   type Theme,
 } from "@/stores/appearance";
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "light", label: "Light" },
@@ -27,8 +29,10 @@ export function AppearanceControls() {
   const font = useAppearanceStore((state) => state.font);
   const ink = useAppearanceStore((state) => state.ink);
   const fontSize = useAppearanceStore((state) => state.fontSize);
+  const customFont = useAppearanceStore((state) => state.customFont);
   const setTheme = useAppearanceStore((state) => state.setTheme);
   const setFont = useAppearanceStore((state) => state.setFont);
+  const setCustomFont = useAppearanceStore((state) => state.setCustomFont);
   const setInk = useAppearanceStore((state) => state.setInk);
   const setFontSize = useAppearanceStore((state) => state.setFontSize);
 
@@ -78,7 +82,38 @@ export function AppearanceControls() {
               </span>
             </button>
           ))}
+
+          <button
+            type="button"
+            onClick={() => setFont("custom")}
+            className={cn(
+              "flex w-full items-baseline justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors",
+              font === "custom"
+                ? "border-primary bg-primary/10"
+                : "border-input hover:bg-accent",
+            )}
+          >
+            <span
+              className="text-sm"
+              style={customFont ? { fontFamily: `"${customFont}", serif` } : undefined}
+            >
+              {customFont ? customFont : "Your own font"}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Any font installed on this machine
+            </span>
+          </button>
         </div>
+
+        {font === "custom" ? (
+          <Input
+            id="custom-font"
+            className="mt-2"
+            value={customFont}
+            onChange={(event) => setCustomFont(event.target.value)}
+            placeholder={CUSTOM_FONT_HINT}
+          />
+        ) : null}
       </section>
 
       <section>

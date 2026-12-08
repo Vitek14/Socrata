@@ -102,3 +102,27 @@ export const MINERU_TIERS = [
   { id: "standard", label: "Standard" },
   { id: "advanced", label: "Advanced" },
 ];
+
+/**
+ * The language the questions are asked in.
+ *
+ * "auto" follows the document, which is what a paper in Russian needs; the
+ * rest are for reading in one language and being questioned in another.
+ */
+export const LANGUAGES = [
+  { id: "auto", label: "The document's language" },
+  { id: "en", label: "English" },
+  { id: "ru", label: "Russian" },
+  { id: "uk", label: "Ukrainian" },
+  { id: "de", label: "German" },
+  { id: "fr", label: "French" },
+  { id: "es", label: "Spanish" },
+  { id: "pt", label: "Portuguese" },
+  { id: "it", label: "Italian" },
+  { id: "pl", label: "Polish" },
+  { id: "tr", label: "Turkish" },
+  { id: "zh", label: "Chinese" },
+  { id: "ja", label: "Japanese" },
+  { id: "ko", label: "Korean" },
+  { id: "ar", label: "Arabic" },
+] as const;
