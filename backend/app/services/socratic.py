@@ -42,8 +42,14 @@ _INDEX = r"(?:[0-9]+|[\"'][0-9]+[\"'])"
 MARKER_RE = re.compile(
     r"\[\[(?:STATUS:(?P<status>ask|close)"
     rf"|COVERED:(?P<covered>\[?(?:{_INDEX}(?:\s*,\s*{_INDEX})*)?\]?)"
-    r"|GAPS:(?P<gaps>\[.*\]))\]\]",
+    r"|GAPS:(?P<gaps>\[[^\[\]]*\]))\]{1,2}",
     re.DOTALL,
+)
+
+# A marker the model mangled — [[GAPS:[]] with one bracket short, or a line
+# cut off mid-marker — still has to disappear before the student reads it.
+BROKEN_MARKER_RE = re.compile(
+    r"\[\[(?:STATUS|COVERED|GAPS)\b[^\]\n]{0,300}\]{0,2}"
 )
 
 GAP_PHRASES = (
@@ -388,9 +394,11 @@ def system_message(
             "Chapter content (reference for you only — never quote it verbatim):"
         )
 
+    language_line, language_name = _language_rule(state.language, context)
+
     prompt = (
         f"{SYSTEM_PROMPT}\n\n"
-        f"{_language_rule(state.language)}\n"
+        f"{language_line}\n"
         f"Learning objectives for this chapter:\n{objectives_block}\n\n"
         f"Objectives already demonstrated by the student: {covered_block}\n"
         f"Objectives still to cover: {remaining_block} — you may only write "
@@ -409,6 +417,14 @@ def system_message(
         prompt += (
             "Continue with a question about objective "
             f"{remaining[0]}, or about what the student just said."
+        )
+
+    # Said last on purpose: an instruction at the end of a long prompt is
+    # the one that is followed.
+    if language_name:
+        prompt += (
+            f"\nWrite your question in {language_name} — every word of it, "
+            "not in English unless the chapter is English."
         )
 
     return prompt, passages
@@ -435,20 +451,125 @@ LANGUAGE_NAMES = {
 }
 
 
-def _language_rule(language: str) -> str:
-    """How to say which language to ask in, without guessing at the value."""
+#: Stems that identify a Latin-script language, by how often they appear.
+#: Enough to tell German from French in a paragraph of prose; a short or
+#: mixed sample is simply left undecided.
+_LATIN_HINTS: dict[str, tuple[str, ...]] = {
+    "English": (" the ", " and ", " of the ", " is ", " that ", " with "),
+    "German": (" der ", " die ", " und ", " ist ", " nicht ", " ein "),
+    "French": (" les ", " des ", " est ", " une ", " que ", " pour "),
+    "Spanish": (" los ", " las ", " una ", " que ", " para ", " del "),
+    "Portuguese": (" dos ", " uma ", " que ", " para ", " não ", " com "),
+    "Italian": (" gli ", " una ", " che ", " per ", " non ", " sono "),
+    "Polish": (" nie ", " jest ", " się ", " oraz ", " który ", " dla "),
+    "Turkish": (" bir ", " ve ", " bu ", " için ", " ile ", " olarak "),
+}
+
+
+def detect_language(text: str) -> str:
+    """The language a piece of text is written in, when it is obvious.
+
+    Only the script is looked at for the non-Latin languages, plus a count
+    of common words for Latin ones.  This is not a language detector; it is
+    enough to stop a Russian chapter being questioned in English, and it
+    says nothing when the sample is too short or too mixed to tell.
+    """
+    sample = (text or "")[:20000]
+    if not sample.strip():
+        return ""
+
+    counts = {
+        "cyrillic": 0,
+        "han": 0,
+        "kana": 0,
+        "hangul": 0,
+        "arabic": 0,
+        "devanagari": 0,
+        "greek": 0,
+        "latin": 0,
+    }
+
+    for character in sample:
+        code = ord(character)
+        if 0x0400 <= code <= 0x04FF:
+            counts["cyrillic"] += 1
+        elif 0x4E00 <= code <= 0x9FFF:
+            counts["han"] += 1
+        elif 0x3040 <= code <= 0x30FF:
+            counts["kana"] += 1
+        elif 0xAC00 <= code <= 0xD7AF:
+            counts["hangul"] += 1
+        elif 0x0600 <= code <= 0x06FF:
+            counts["arabic"] += 1
+        elif 0x0900 <= code <= 0x097F:
+            counts["devanagari"] += 1
+        elif 0x0370 <= code <= 0x03FF:
+            counts["greek"] += 1
+        elif ("a" <= character.lower() <= "z"):
+            counts["latin"] += 1
+
+    letters = sum(counts.values())
+    if letters < 20:
+        return ""
+
+    for script, language in (
+        ("hangul", "Korean"),
+        ("kana", "Japanese"),
+        ("han", "Chinese"),
+        ("arabic", "Arabic"),
+        ("devanagari", "Hindi"),
+        ("greek", "Greek"),
+    ):
+        if counts[script] >= letters * 0.2:
+            return language
+
+    if counts["cyrillic"] >= letters * 0.4:
+        # Ukrainian has letters Russian does not use.
+        lowered = sample.lower()
+        if any(letter in lowered for letter in ("і", "ї", "є", "ґ")):
+            return "Ukrainian"
+        return "Russian"
+
+    if counts["latin"] >= letters * 0.6:
+        lowered = f" {' '.join(sample.lower().split())} "
+        scored = {
+            language: sum(lowered.count(stem) for stem in stems)
+            for language, stems in _LATIN_HINTS.items()
+        }
+        best = max(scored, key=lambda language: scored[language])
+        runner_up = sorted(scored.values())[-2] if len(scored) > 1 else 0
+        if scored[best] >= 3 and scored[best] > runner_up:
+            return best
+
+    return ""
+
+
+def _language_rule(language: str, sample: str = "") -> tuple[str, str]:
+    """The instruction, and the language it names (or "" if unknown)."""
     language = (language or "auto").strip()
     if language.lower() in ("", "auto", "document", "same"):
+        # Ask the model to work it out and it answers in English anyway, so
+        # the language is worked out here and named.
+        guessed = detect_language(sample)
+        if guessed:
+            return (
+                f"Language: the chapter is written in {guessed}. Ask your "
+                f"questions in {guessed}.",
+                guessed,
+            )
         return (
             "Language: ask your questions in the language of the chapter "
-            "content above, whatever it is."
+            "content above, whatever it is. If that language is not English, "
+            "your question must not be in English.",
+            "",
         )
 
     named = LANGUAGE_NAMES.get(language.lower(), language)
     return (
         f"Language: ask your questions and write your closing remarks in "
         f"{named}, even though this instruction and the chapter may be in "
-        "another language."
+        "another language.",
+        named,
     )
 
 
@@ -547,7 +668,11 @@ def _strip_markers(text: str, result: TurnResult) -> str:
         _consume_marker(match.group(0), result)
         return ""
 
-    return MARKER_RE.sub(replace, text)
+    cleaned = MARKER_RE.sub(replace, text)
+
+    # What is left can be a marker the model broke — [[GAPS:[]] one bracket
+    # short — and that must not reach the student either.
+    return BROKEN_MARKER_RE.sub("", cleaned).strip()
 
 
 def _finalize(state: DialogueState, result: TurnResult) -> None:

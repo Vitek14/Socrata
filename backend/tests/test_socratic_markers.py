@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.socratic import (  # noqa: E402
     DialogueState,
     TurnResult,
+    detect_language,
+    _language_rule,
     _consume_marker,
     _finalize,
     _is_assessment,
@@ -181,6 +183,43 @@ def test_closing_needs_every_objective() -> None:
     check("the turn budget still ends it", spent.done)
 
 
+def test_broken_marker() -> None:
+    # The model writes one closing bracket too few often enough to matter.
+    result = TurnResult()
+    text = _strip_markers("[[GAPS:[]] Верно, вопрос?", result)
+    check("a marker one bracket short is removed", "[[" not in text, text)
+    check("the question survives", "Верно" in text, text)
+    check("no gaps are invented", result.gaps == [], str(result.gaps))
+
+    truncated = TurnResult()
+    cut = _strip_markers("[[COVERED:0,2 Вопрос без конца", truncated)
+    check("a marker cut off mid-way is removed", "[[" not in cut, cut)
+
+
+def test_language_detection() -> None:
+    russian = (
+        "Введение. Эта страница почти целиком посвящена титульному листу, "
+        "на котором указаны авторы, название работы и аннотация."
+    )
+    english = (
+        "This page is almost entirely devoted to the title page, which lists "
+        "the authors, the title of the work and an abstract."
+    )
+    check("Russian text is recognised", detect_language(russian) == "Russian", detect_language(russian))
+    check("English text is recognised", detect_language(english) == "English", detect_language(english))
+    check("an empty sample says nothing", detect_language("") == "")
+
+    rule, named = _language_rule("auto", russian)
+    check("the prompt names the chapter's language", named == "Russian", rule)
+    check("the rule is in the rule line", "Russian" in rule, rule)
+
+    _, chosen = _language_rule("de", russian)
+    check("a chosen language wins over the document", chosen == "German", chosen)
+
+    _, unknown = _language_rule("auto", "x")
+    check("a short sample names nothing", unknown == "")
+
+
 if __name__ == "__main__":
     test_marker_variants()
     test_strip_markers()
@@ -188,6 +227,8 @@ if __name__ == "__main__":
     test_answer_gap_detection()
     test_duplicate_detection()
     test_closing_needs_every_objective()
+    test_broken_marker()
+    test_language_detection()
     print()
     if failures:
         print(f"{len(failures)} FAILURES: {failures}")

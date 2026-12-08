@@ -21,8 +21,14 @@ interface Bubble {
  * them, so the UI cleans them up too.
  */
 function stripMarkers(text: string): string {
+  // Markers are written by a model and are sometimes a bracket short —
+  // [[GAPS:[]] instead of [[GAPS:[]]] — so the closing brackets are loose.
   const cleaned = text
-    .replace(/\[\[(?:STATUS:(?:ask|close)|COVERED:\[[^\]]*\]|GAPS:\[[^\]]*\])\]\]/g, "")
+    .replace(
+      /\[\[(?:STATUS:(?:ask|close)|COVERED:\[?[0-9,\s]*\]?|GAPS:\[[^\[\]]*\])\]{1,2}/g,
+      "",
+    )
+    .replace(/\[\[(?:STATUS|COVERED|GAPS)\b[^\]\n]{0,300}\]{0,2}/g, "")
     .trim();
 
   // A marker that has not finished streaming yet would otherwise flash as
