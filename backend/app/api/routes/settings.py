@@ -95,6 +95,7 @@ def _to_out(row) -> SettingsOut:
         extractor_device=row.extractor_device,
         mineru_tier=row.mineru_tier,
         mineru_local=row.mineru_local,
+        formula_enrichment=row.formula_enrichment,
         socratic_language=row.socratic_language,
         projects_dir=row.projects_dir,
         documents_dir=row.documents_dir,

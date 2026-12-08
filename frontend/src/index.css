@@ -91,6 +91,32 @@
   max-width: 100%;
 }
 
+/* A formula the extractor could not read, said out loud rather than
+   deleted: the sentence around it usually still makes sense only if the
+   reader knows something is missing. */
+.markdown .formula-missing {
+  display: inline-block;
+  border: 1px dashed hsl(var(--border));
+  border-radius: 0.35rem;
+  padding: 0 0.4rem;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.8em;
+  color: hsl(var(--muted-foreground));
+}
+
+/* KaTeX inherits the reading colour and size, and long display formulas
+   scroll instead of pushing the column wider. */
+.markdown .katex {
+  font-size: 1.05em;
+  color: inherit;
+}
+
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
 .markdown pre {
   scrollbar-width: thin;
 }

@@ -97,7 +97,8 @@ export interface SocraticMessage {
   role: "user" | "assistant";
   content: string;
   turn: number;
-  kind: "question" | "answer" | "closing";
+  // question | answer | closing | task | check | covered | retrieved
+  kind: string;
   created_at: string;
 }
 
@@ -127,6 +128,7 @@ export interface AppSettings {
   extractor_device: string;
   mineru_tier: string;
   mineru_local: boolean;
+  formula_enrichment: boolean;
   socratic_language: string;
   projects_dir: string;
   documents_dir: string;
@@ -149,6 +151,7 @@ export interface SettingsUpdate {
   extractor_device?: string;
   mineru_tier?: string;
   mineru_local?: boolean;
+  formula_enrichment?: boolean;
   socratic_language?: string;
   projects_dir?: string;
   documents_dir?: string;
@@ -319,6 +322,8 @@ export interface ProgressTotals {
   objectives_covered: number;
   gaps_open: number;
   gaps_resolved: number;
+  exercises: number;
+  exercises_passed: number;
   study_days: number;
   streak_days: number;
 }
@@ -335,6 +340,8 @@ export interface ProjectProgress {
   objectives_covered: number;
   gaps_open: number;
   gaps_resolved: number;
+  exercises: number;
+  exercises_passed: number;
   last_studied: string | null;
 }
 

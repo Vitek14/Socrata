@@ -171,6 +171,7 @@ class SettingsOut(BaseModel):
     extractor_device: str
     mineru_tier: str
     mineru_local: bool
+    formula_enrichment: bool
     socratic_language: str
     projects_dir: str
     documents_dir: str
@@ -193,6 +194,7 @@ class SettingsUpdate(BaseModel):
     extractor_device: str | None = None
     mineru_tier: str | None = None
     mineru_local: bool | None = None
+    formula_enrichment: bool | None = None
     socratic_language: str | None = None
     projects_dir: str | None = None
     documents_dir: str | None = None

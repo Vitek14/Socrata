@@ -332,6 +332,8 @@ def _stream_dialogue(
                     "covered_objectives": covered,
                     "gaps": [g.text for g in gaps],
                     "retrieved": result.retrieved,
+                    "task": result.task,
+                    "check": result.check,
                     "remaining_objectives": [
                         o for i, o in enumerate(state.objectives) if i not in state.covered
                     ],

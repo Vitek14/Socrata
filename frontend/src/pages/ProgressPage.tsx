@@ -82,7 +82,7 @@ export function ProgressPage() {
 
       {totals && totals.projects > 0 ? (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <Stat
               label="Objectives"
               value={`${totals.objectives_covered} / ${totals.objectives_total}`}
@@ -98,6 +98,19 @@ export function ProgressPage() {
               value={`${totals.chapters_done} / ${totals.chapters}`}
               detail="every objective covered"
               fraction={totals.chapters ? totals.chapters_done / totals.chapters : 0}
+            />
+            <Stat
+              label="Exercises"
+              value={
+                totals.exercises
+                  ? `${totals.exercises_passed} / ${totals.exercises}`
+                  : "—"
+              }
+              detail={
+                totals.exercises
+                  ? "passed when checked"
+                  : "set when a chapter calls for practice"
+              }
             />
             <Stat
               label="Open gaps"
@@ -195,6 +208,10 @@ export function ProgressPage() {
                       <span>
                         {project.sessions_completed} of {project.sessions}{" "}
                         dialogues finished
+                      </span>
+                      <span>
+                        {project.exercises_passed} / {project.exercises}{" "}
+                        exercises passed
                       </span>
                       <span
                         className={

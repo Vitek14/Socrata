@@ -183,6 +183,45 @@ def test_closing_needs_every_objective() -> None:
     check("the turn budget still ends it", spent.done)
 
 
+def test_task_and_check() -> None:
+    task_turn = TurnResult()
+    ok = _consume_marker(
+        '[[TASK:{"title":"Derive it","prompt":"Show the factor.",'
+        '"kind":"derive","expects":"1/sqrt(d)"}]]',
+        task_turn,
+    )
+    check("a task marker is read", ok and bool(task_turn.task), str(task_turn.task))
+    check(
+        "the task keeps its prompt",
+        (task_turn.task or {}).get("prompt") == "Show the factor.",
+        str(task_turn.task),
+    )
+    check("a task does not end the dialogue", not task_turn.done)
+
+    verdict_turn = TurnResult()
+    _consume_marker(
+        '[[CHECK:{"verdict":"partial","feedback":"Missing the root."}]]',
+        verdict_turn,
+    )
+    check(
+        "a verdict is read",
+        (verdict_turn.check or {}).get("verdict") == "partial",
+        str(verdict_turn.check),
+    )
+
+    unknown = TurnResult()
+    _consume_marker('[[CHECK:{"verdict":"excellent"}]]', unknown)
+    check(
+        "an unknown verdict becomes partial",
+        (unknown.check or {}).get("verdict") == "partial",
+        str(unknown.check),
+    )
+
+    broken = TurnResult()
+    leaked = _strip_markers('[[TASK:{"title":"x"} Верно?', broken)
+    check("a broken task marker is removed", "[[" not in leaked, leaked)
+
+
 def test_broken_marker() -> None:
     # The model writes one closing bracket too few often enough to matter.
     result = TurnResult()
@@ -227,6 +266,7 @@ if __name__ == "__main__":
     test_answer_gap_detection()
     test_duplicate_detection()
     test_closing_needs_every_objective()
+    test_task_and_check()
     test_broken_marker()
     test_language_detection()
     print()

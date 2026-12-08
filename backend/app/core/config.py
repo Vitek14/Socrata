@@ -184,6 +184,8 @@ class Settings(BaseSettings):
     # the PATH.
     mineru_python: str = ""
     mineru_tier: str = "standard"
+    #: Read formulas with docling's formula model (they arrive as LaTeX).
+    extractor_formula_enrichment: bool = False
 
     # Optional OpenRouter attribution headers
     openrouter_site_url: str = ""

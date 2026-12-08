@@ -1,5 +1,8 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { assetUrl } from "@/api/client";
 import { cn } from "@/lib/utils";
 
@@ -16,15 +19,22 @@ export function Markdown({
   children: string;
   className?: string;
 }) {
-  // The parser emits HTML comments as placeholders (an image or an
-  // undecoded formula).  Figures are shown separately below the text, so
-  // the placeholders are dropped.
-  const source = (children ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  // The parser emits HTML comments as placeholders.  Figures are shown
+  // separately below the text, so those are dropped — but a formula it
+  // could not decode is worth saying out loud instead of deleting, or the
+  // paragraph simply reads as if a clause went missing.
+  const source = (children ?? "")
+    .replace(
+      /<!--\s*formula-not-decoded\s*-->/g,
+      '<span class="formula-missing">formula not decoded</span>',
+    )
+    .replace(/<!--[\s\S]*?-->/g, "");
 
   return (
     <div className={cn("markdown", className)}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
         components={{
           h1: ({ children: content }) => (
             <h1 className="mb-3 mt-6 text-xl font-semibold first:mt-0">{content}</h1>

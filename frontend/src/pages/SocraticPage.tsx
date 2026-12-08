@@ -9,10 +9,36 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
+interface Task {
+  title?: string;
+  prompt?: string;
+  kind?: string;
+  expects?: string;
+}
+
+interface Check {
+  verdict?: string;
+  feedback?: string;
+}
+
 interface Bubble {
   role: "user" | "assistant";
   content: string;
-  kind?: "question" | "answer" | "closing";
+  /** question | answer | closing | task | check — and "covered"/"retrieved"
+   * while filtering, which are bookkeeping and never rendered. */
+  kind?: string;
+  task?: Task;
+  check?: Check;
+}
+
+/** Read a stored task or verdict message, which travels as JSON. */
+function parseJson<T>(content: string): T | null {
+  try {
+    const value = JSON.parse(content);
+    return typeof value === "object" && value !== null ? (value as T) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -93,11 +119,32 @@ export function SocraticPage() {
   useEffect(() => {
     if (!history.data || bubbles.length > 0 || startedRef.current) return;
     setBubbles(
-      history.data.map((message) => ({
-        role: message.role,
-        content: stripMarkers(message.content),
-        kind: message.kind,
-      })),
+      history.data
+        .map((message): Bubble => {
+          if (message.kind === "task") {
+            return {
+              role: "assistant",
+              content: "",
+              kind: "task",
+              task: parseJson<Task>(message.content) ?? undefined,
+            };
+          }
+          if (message.kind === "check") {
+            return {
+              role: "assistant",
+              content: "",
+              kind: "check",
+              check: parseJson<Check>(message.content) ?? undefined,
+            };
+          }
+          return {
+            role: message.role,
+            content: stripMarkers(message.content),
+            kind: message.kind as Bubble["kind"],
+          };
+        })
+        // Coverage bookkeeping is not something the student needs to read.
+        .filter((bubble) => bubble.kind !== "covered" && bubble.kind !== "retrieved"),
     );
     if (history.data.some((message) => message.kind === "closing")) setDone(true);
   }, [history.data, bubbles.length]);
@@ -150,6 +197,22 @@ export function SocraticPage() {
         setRemaining(remainingObjectives);
         setGaps((previous) => [...previous, ...newGaps]);
         if (passages.length > 0) setRetrieved(passages);
+
+        const task = payload.task as Task | null | undefined;
+        if (task) {
+          setBubbles((previous) => [
+            ...previous,
+            { role: "assistant", content: "", kind: "task", task },
+          ]);
+        }
+        const check = payload.check as Check | null | undefined;
+        if (check) {
+          setBubbles((previous) => [
+            ...previous,
+            { role: "assistant", content: "", kind: "check", check },
+          ]);
+        }
+
         if (payload.done) setDone(true);
       },
       onDone: () => {
@@ -292,26 +355,35 @@ export function SocraticPage() {
             <Spinner label="Waiting for the first question…" />
           ) : null}
 
-          {bubbles.map((bubble, index) => (
-            <div
-              key={index}
-              className={cn(
-                "flex",
-                bubble.role === "user" ? "justify-end" : "justify-start",
-              )}
-            >
+          {bubbles.map((bubble, index) => {
+            if (bubble.kind === "task" && bubble.task) {
+              return <TaskCard key={index} task={bubble.task} />;
+            }
+            if (bubble.kind === "check" && bubble.check) {
+              return <VerdictCard key={index} check={bubble.check} />;
+            }
+
+            return (
               <div
+                key={index}
                 className={cn(
-                  "max-w-[85%] rounded-lg px-4 py-2.5 text-sm",
-                  bubble.role === "user"
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary text-secondary-foreground",
+                  "flex",
+                  bubble.role === "user" ? "justify-end" : "justify-start",
                 )}
               >
-                {bubble.content || (streaming ? "…" : "")}
+                <div
+                  className={cn(
+                    "max-w-[85%] rounded-lg px-4 py-2.5 text-sm",
+                    bubble.role === "user"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-secondary text-secondary-foreground",
+                  )}
+                >
+                  {bubble.content || (streaming ? "…" : "")}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           <div ref={bottomRef} />
 
@@ -367,5 +439,57 @@ export function SocraticPage() {
         </CardContent>
       </Card>
     </Layout>
+  );
+}
+
+/** An exercise the tutor set: worked in the box below like any answer. */
+function TaskCard({ task }: { task: Task }) {
+  return (
+    <div className="rounded-lg border border-primary/40 bg-primary/5 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-sm font-semibold">
+          {task.title || "Exercise"}
+        </p>
+        {task.kind ? (
+          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] uppercase tracking-wide text-primary">
+            {task.kind}
+          </span>
+        ) : null}
+      </div>
+      {task.prompt ? (
+        <p className="mt-1.5 whitespace-pre-wrap text-sm">{task.prompt}</p>
+      ) : null}
+      <p className="mt-2 text-xs text-muted-foreground">
+        Work it out below — the answer box is the same one you answer
+        questions in.
+      </p>
+    </div>
+  );
+}
+
+/** What the tutor made of the answer to the exercise. */
+function VerdictCard({ check }: { check: Check }) {
+  const verdict = check.verdict ?? "partial";
+  const style =
+    verdict === "pass"
+      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+      : verdict === "fail"
+        ? "border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200";
+
+  const label =
+    verdict === "pass"
+      ? "Exercise passed"
+      : verdict === "fail"
+        ? "Exercise not passed"
+        : "Exercise partly there";
+
+  return (
+    <div className={cn("rounded-lg border p-3", style)}>
+      <p className="text-sm font-semibold">{label}</p>
+      {check.feedback ? (
+        <p className="mt-1 text-sm">{check.feedback}</p>
+      ) : null}
+    </div>
   );
 }

@@ -92,6 +92,49 @@ def _gaps(db: Session, project_id: int | None = None) -> list[KnowledgeGap]:
     return list(db.exec(query).all())
 
 
+def _exercises(db: Session) -> dict[int, dict[str, int]]:
+    """Exercises set and passed, per project.
+
+    A task is one message; its verdict is another, so a project's exercises
+    are counted from the task messages and the passes from the verdicts.
+    """
+    counts: dict[int, dict[str, int]] = {}
+
+    try:
+        messages = db.exec(
+            select(SocraticMessage).where(
+                SocraticMessage.kind.in_(["task", "check"])
+            )
+        ).all()
+    except Exception:
+        logger.debug("Could not read the exercises", exc_info=True)
+        return counts
+
+    if not messages:
+        return counts
+
+    sessions = {s.id: s for s in db.exec(select(ReadingSession)).all()}
+
+    for message in messages:
+        session = sessions.get(message.session_id)
+        if session is None:
+            continue
+
+        entry = counts.setdefault(session.project_id, {"set": 0, "passed": 0})
+        if message.kind == "task":
+            entry["set"] += 1
+            continue
+
+        try:
+            payload = json.loads(message.content or "{}")
+        except ValueError:
+            payload = {}
+        if isinstance(payload, dict) and payload.get("verdict") == "pass":
+            entry["passed"] += 1
+
+    return counts
+
+
 def _activity(db: Session) -> list[dict[str, Any]]:
     """Answers per day, for the strip at the top of the page."""
     today = dt.datetime.now(dt.UTC).date()
@@ -143,6 +186,7 @@ def summary(db: Session) -> dict[str, Any]:
     projects = list(db.exec(select(Project)).all())
     all_sessions = _sessions(db)
     all_gaps = _gaps(db)
+    exercises = _exercises(db)
     activity = _activity(db)
 
     per_project = []
@@ -163,6 +207,7 @@ def summary(db: Session) -> dict[str, Any]:
                 done_chapters += 1
 
         gaps = [g for g in all_gaps if g.project_id == project.id]
+        tasks = exercises.get(project.id, {"set": 0, "passed": 0})
         last_studied = max(
             (s.created_at for s in sessions if s.created_at), default=None
         )
@@ -180,6 +225,8 @@ def summary(db: Session) -> dict[str, Any]:
                 "objectives_covered": covered,
                 "gaps_open": sum(1 for g in gaps if not g.resolved),
                 "gaps_resolved": sum(1 for g in gaps if g.resolved),
+                "exercises": tasks["set"],
+                "exercises_passed": tasks["passed"],
                 "last_studied": last_studied.isoformat() if last_studied else None,
             }
         )
@@ -200,6 +247,8 @@ def summary(db: Session) -> dict[str, Any]:
         ),
         "gaps_open": sum(1 for g in all_gaps if not g.resolved),
         "gaps_resolved": sum(1 for g in all_gaps if g.resolved),
+        "exercises": sum(entry["set"] for entry in exercises.values()),
+        "exercises_passed": sum(entry["passed"] for entry in exercises.values()),
         "study_days": sum(1 for day in activity if day["count"] > 0),
         "streak_days": _streak(activity),
     }

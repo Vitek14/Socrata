@@ -59,6 +59,7 @@ def get_settings_row(db: Session) -> AppSettings:
         mineru_tier=env_settings.mineru_tier,
         mineru_local=True,
         socratic_language=env_settings.socratic_language,
+        formula_enrichment=env_settings.extractor_formula_enrichment,
         projects_dir="",
         documents_dir="",
     )
@@ -152,4 +153,5 @@ def extraction_config(db: Session) -> Any:
         device=row.extractor_device,
         mineru_tier=row.mineru_tier,
         mineru_local=row.mineru_local,
+        formula_enrichment=row.formula_enrichment,
     )

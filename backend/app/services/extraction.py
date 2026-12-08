@@ -81,6 +81,10 @@ class ExtractionConfig:
     mineru_tier: str = "standard"
     mineru_local: bool = True
     mineru_python: str = ""
+    #: Ask docling to run its formula model and emit LaTeX.  Slower, and it
+    #: downloads one more model, but it is the difference between a formula
+    #: and "β 1 = 0 9 . , β 2 = 0 98 ." in the text.
+    formula_enrichment: bool = False
 
 
 # --------------------------------------------------------------------------
@@ -222,6 +226,8 @@ def _extract_docling(
     device = resolve_device(config.device)
 
     options = PdfPipelineOptions()
+    if getattr(config, "formula_enrichment", False):
+        options.do_formula_enrichment = True
     options.generate_page_images = True
     options.generate_picture_images = True
     options.images_scale = 2.0

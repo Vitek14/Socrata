@@ -49,8 +49,11 @@ MARKER_RE = re.compile(
 # A marker the model mangled — [[GAPS:[]] with one bracket short, or a line
 # cut off mid-marker — still has to disappear before the student reads it.
 BROKEN_MARKER_RE = re.compile(
-    r"\[\[(?:STATUS|COVERED|GAPS)\b[^\]\n]{0,300}\]{0,2}"
+    r"\[\[(?:STATUS|COVERED|GAPS|TASK|CHECK)\b[^\n]{0,600}\]{0,2}"
 )
+
+TASK_RE = re.compile(r"^\[\[TASK:(?P<task>\{.*\})\]\]?\s*$", re.DOTALL)
+CHECK_RE = re.compile(r"^\[\[CHECK:(?P<check>\{.*\})\]\]?\s*$", re.DOTALL)
 
 GAP_PHRASES = (
     "i don't understand",
@@ -80,6 +83,10 @@ the turn budget runs out. Writing [[STATUS:close]] while objectives remain is \
 a mistake: end only when the list of objectives still to cover is empty.
 - You ask ONE probing question at a time. Questions are open-ended and test \
 understanding, not recall of wording.
+- Where a chapter calls for practice rather than recall — a derivation, a \
+calculation, a small implementation, applying the idea to a new case — you may \
+set ONE short exercise instead of a question, and check the answer the student \
+gives to it.
 - You adapt to the student's answer: build on what they said, or re-ask in a \
 different way if they are wrong.
 - You never reveal the chapter content yourself; you probe until the student \
@@ -93,13 +100,22 @@ followed later by the closing message (to end).
 2. Optionally a line containing only [[COVERED:0,2]] with the 0-based indices of \
 the learning objectives the student has now demonstrated. Write [[COVERED:[]]] when \
 none are covered yet.
-3. Optionally a line containing only [[GAPS:["short gap description"]]] listing \
+3. Optionally one line containing only \
+[[TASK:{"title":"...","prompt":"...","kind":"derive|calculate|explain|apply|code","expects":"what a good answer contains"}]]
+   when you set an exercise instead of a question. Do not ask a question in the
+   same turn as a task. When the student's answer to a task arrives, reply with
+   exactly one line \
+[[CHECK:{"verdict":"pass|partial|fail","feedback":"two sentences at most, what was right and what was missing"}]]
+   followed by your next question, and do not set another task until this one
+   is checked.
+4. Optionally a line containing only [[GAPS:["short gap description"]]] listing \
 knowledge gaps THE STUDENT explicitly admitted to (for example "I don't \
 understand how the scaling factor works"). Write [[GAPS:[]]] when the student \
 revealed no gap. Never list your own observations of what the student cannot do, \
 never list objectives, and never write anything else in this line.
-4. Your message: either a single probing question (normally 1-3 sentences), or, \
-when the objectives are covered, a brief closing message of at most 3 sentences.
+5. Your message: either a single probing question (normally 1-3 sentences), \
+the exercise itself when you set one, or, when the objectives are covered, a \
+brief closing message of at most 3 sentences.
 
 Rules for the markers:
 - Each marker goes on its own line, with nothing else on that line.
@@ -127,6 +143,10 @@ class TurnResult:
     covered_objectives: list[str] = field(default_factory=list)
     # Passages retrieved from the vector index for this turn.
     retrieved: list[dict[str, Any]] = field(default_factory=list)
+    #: An exercise the tutor set this turn, if it set one.
+    task: dict[str, Any] | None = None
+    #: The verdict on the student's answer to the previous exercise.
+    check: dict[str, Any] | None = None
     done: bool = False
     summary: str = ""
 
@@ -626,7 +646,29 @@ def stream_turn(
 
 def _consume_marker(line: str, result: TurnResult) -> bool:
     """Interpret a reserved marker line.  Returns True if the line was a marker."""
-    match = MARKER_RE.fullmatch(line.strip())
+    stripped = line.strip()
+
+    task = TASK_RE.match(stripped)
+    if task is not None:
+        payload = _json_object(task.group("task"))
+        if payload:
+            result.task = payload
+        return True
+
+    check = CHECK_RE.match(stripped)
+    if check is not None:
+        payload = _json_object(check.group("check"))
+        if payload:
+            verdict = str(payload.get("verdict", "")).strip().lower()
+            if verdict not in ("pass", "partial", "fail"):
+                verdict = "partial"
+            result.check = {
+                "verdict": verdict,
+                "feedback": str(payload.get("feedback", "")).strip(),
+            }
+        return True
+
+    match = MARKER_RE.fullmatch(stripped)
     if match is None:
         return False
 
@@ -653,6 +695,20 @@ def _consume_marker(line: str, result: TurnResult) -> bool:
         return True
 
     return False
+
+
+def _json_object(raw: str) -> dict[str, Any]:
+    """Parse a marker's JSON object, tolerating a trailing comma."""
+    raw = raw.strip()
+    for candidate in (raw, re.sub(r",\s*}", "}", raw)):
+        try:
+            loaded = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        return loaded if isinstance(loaded, dict) else {}
+
+    logger.debug("Could not read a task marker: %s", raw[:200])
+    return {}
 
 
 def _strip_markers(text: str, result: TurnResult) -> str:
@@ -824,6 +880,28 @@ def persist_turn(
                 content=json.dumps(result.retrieved),
                 turn=reading_session.current_turn,
                 kind="retrieved",
+            )
+        )
+
+    if result.task:
+        db.add(
+            SocraticMessage(
+                session_id=reading_session.id or 0,
+                role="assistant",
+                content=json.dumps(result.task),
+                turn=reading_session.current_turn,
+                kind="task",
+            )
+        )
+
+    if result.check:
+        db.add(
+            SocraticMessage(
+                session_id=reading_session.id or 0,
+                role="assistant",
+                content=json.dumps(result.check),
+                turn=reading_session.current_turn,
+                kind="check",
             )
         )
 

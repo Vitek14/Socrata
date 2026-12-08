@@ -180,7 +180,11 @@ curl http://localhost:8000/api/llm/ping    # one-token round trip
 5. **Gaps** — anything you admitted to not understanding is captured
    automatically in the *Gaps* space, grouped by chapter. You can also add gaps
    by hand.
-6. **Progress** — *Progress* on the library screen counts what has been
+6. **Practice** — where a chapter calls for it (a derivation, a calculation,
+   applying the idea), the tutor sets a short exercise instead of a question,
+   and checks the answer you give to it: *passed*, *partly there*, or *not
+   passed*, with two sentences of feedback.
+7. **Progress** — *Progress* on the library screen counts what has been
    covered: objectives demonstrated out of the total, chapters finished, gaps
    open and resolved, the last two weeks of activity and a study streak. Every
    number comes from what the app already recorded — no estimated minutes.
@@ -517,6 +521,18 @@ The SSE stream emits `meta`, `delta`, `turn`, `done` and `error` events. Each
 
 ---
 
+### Formulas
+
+Docling can read equations with its formula model and hand them over as LaTeX;
+turn **Read formulas** on in the *Document extraction* panel. It downloads one
+more model (~200 MB) and slows parsing down, and it applies to documents parsed
+from now on. Formulas arrive as `$…$` and `$$…$$` and are typeset by KaTeX in
+the reading view.
+
+Without it, display formulas come through as `<!-- formula-not-decoded -->`;
+those become a small *formula not decoded* note rather than being deleted, so a
+paragraph does not read as if a clause is missing.
+
 ## How the dialogue terminates
 
 * **Objectives.** A chapter's learning objectives come from the plan when the
@@ -530,6 +546,10 @@ The SSE stream emits `meta`, `delta`, `turn`, `done` and `error` events. Each
 * **Explicit close.** The tutor may write `[[STATUS:close]]`, but the close is
   checked: while objectives remain and turns are left, the dialogue continues
   instead of ending, and the prompt is told which objectives are still open.
+* **Exercises.** `[[TASK:{…}]]` sets an exercise instead of a question, and
+  `[[CHECK:{"verdict":"pass|partial|fail","feedback":"…"}]]` grades the answer
+  to it. Both are stored as messages (`kind = "task"` / `"check"`), so they
+  survive a reload and are counted on the Progress screen.
 * **Language.** *Settings → Dialogue → Language of the questions* sets the
   language the questions come back in. The default follows the document: the
   language is detected from the chapter text (Russian, Ukrainian, English,

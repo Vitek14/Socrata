@@ -481,6 +481,32 @@ export function SettingsPage() {
                 </p>
               </div>
 
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={value(
+                    "formula_enrichment",
+                    current.formula_enrichment ?? false,
+                  )}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      formula_enrichment: event.target.checked,
+                    }))
+                  }
+                />
+                <span>
+                  <span className="text-sm font-medium">Read formulas</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Uses docling's formula model so equations arrive as LaTeX
+                    and are typeset. Slower, and it downloads one more model
+                    (about 200 MB) on the next parse. Applies to documents
+                    parsed from now on.
+                  </span>
+                </span>
+              </label>
+
               {devices ? (
                 <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
                   <p className="font-medium">This machine</p>

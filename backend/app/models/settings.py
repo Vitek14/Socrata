@@ -54,6 +54,8 @@ class AppSettings(SQLModel, table=True):
     mineru_tier: str = Field(default="standard")
     # minerU only: run its own local server instead of the remote service.
     mineru_local: bool = Field(default=True)
+    # Read formulas with docling's formula model, so they arrive as LaTeX.
+    formula_enrichment: bool = Field(default=False)
 
     # --- Socratic dialogue ----------------------------------------------
     # The language the questions are asked in: "auto" follows the document,

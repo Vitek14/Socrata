@@ -31,6 +31,7 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("app_settings", "projects_dir", "VARCHAR"),
     ("app_settings", "documents_dir", "VARCHAR"),
     ("app_settings", "socratic_language", "VARCHAR"),
+    ("app_settings", "formula_enrichment", "BOOLEAN DEFAULT FALSE"),
 ]
 
 # Values for rows that existed before a column was added.
