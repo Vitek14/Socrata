@@ -33,7 +33,10 @@ export default function App() {
   // In the desktop app the backend is a separate process on this machine.
   // A stored address wins, so a user can point the app elsewhere.
   useEffect(() => {
-    if (useBackendStore.getState().baseUrl) return;
+    // Earlier desktop builds persisted their default, which now belongs to
+    // AnkiConnect. Only migrate that exact address, and only in Tauri.
+    const stored = useBackendStore.getState().baseUrl;
+    if (stored && stored !== "http://127.0.0.1:8765") return;
     void desktopBackendUrl().then((url) => {
       if (url) useBackendStore.getState().setBaseUrl(url);
     });

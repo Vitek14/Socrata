@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #: The version of the API this backend speaks.  Bumped when a route the
 #: frontend relies on appears or changes, so an old backend that was not
 #: rebuilt can say so instead of answering "Not Found".
-API_VERSION = 4
+API_VERSION = 5
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -173,7 +173,7 @@ class Settings(BaseSettings):
     backend_public_url: str = "http://localhost:8000"
 
     # --- Document extraction --------------------------------------------
-    # Which extractor parses an uploaded PDF: "docling" or "mineru".
+    # Which extractor parses an uploaded PDF: docling, mineru or pymupdf.
     extractor: str = "docling"
     # Where the extractor's model weights live.  Empty means the library's
     # own cache.
@@ -183,7 +183,7 @@ class Settings(BaseSettings):
     # python.exe of that environment, or leave it empty to look for it on
     # the PATH.
     mineru_python: str = ""
-    mineru_tier: str = "standard"
+    mineru_tier: str = "flash"
     #: Read formulas with docling's formula model (they arrive as LaTeX).
     extractor_formula_enrichment: bool = False
 
@@ -198,7 +198,7 @@ class Settings(BaseSettings):
     socratic_language: str = "auto"
     socratic_min_turns: int = 2
     # Characters of chapter text sent to the LLM for the dialogue.
-    socratic_context_chars: int = 12000
+    socratic_context_chars: int = 4200
 
     # --- CORS -----------------------------------------------------------
     cors_origins: str = "*"

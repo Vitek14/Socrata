@@ -5,13 +5,15 @@ import { api } from "@/api/client";
 import { Dropzone, isPdf, type DroppedFile } from "@/components/Dropzone";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { RuntimeNotice } from "@/components/RuntimeNotice";
+import { MineruSetup } from "@/components/MineruSetup";
 import { LlmNotice } from "@/components/LlmNotice";
+import { TopicForm } from "@/components/TopicForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useDropTarget } from "@/lib/useDropTarget";
-import { DEVICES, EXTRACTORS, MINERU_TIERS } from "./providerPresets";
+import { devicesFor, EXTRACTORS, MINERU_TIERS } from "./providerPresets";
 
 interface PendingUpload {
   file: File;
@@ -19,6 +21,7 @@ interface PendingUpload {
   extractor: string;
   device: string;
   modelPath: string;
+  mineruTier: string;
 }
 
 export function LibraryPage() {
@@ -26,6 +29,10 @@ export function LibraryPage() {
   const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
+  const [topicMode, setTopicMode] = useState(false);
+  const [extractor, setExtractor] = useState("");
+  const [tier, setTier] = useState("");
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [pending, setPending] = useState<PendingUpload | null>(null);
@@ -51,11 +58,13 @@ export function LibraryPage() {
       extractor?: string;
       device?: string;
       modelPath?: string;
+      mineruTier?: string;
     }) =>
       api.uploadProject(payload.file, payload.title || undefined, {
         extractor: payload.extractor,
         device: payload.device,
         modelPath: payload.modelPath,
+        mineruTier: payload.mineruTier,
       }),
     onSuccess: async () => {
       setSelectedFile(null);
@@ -69,7 +78,15 @@ export function LibraryPage() {
 
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteProject(id),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
+      setDeleting(null);
+      // SQLite can reuse IDs after the last project or session is removed.
+      // Never restore another project's transcript from the in-memory cache.
+      queryClient.removeQueries({ queryKey: ["project", id] });
+      queryClient.removeQueries({ queryKey: ["project-gaps", id] });
+      for (const key of ["session", "session-context", "messages", "progress"]) {
+        queryClient.removeQueries({ queryKey: [key], type: "inactive" });
+      }
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
@@ -92,7 +109,13 @@ export function LibraryPage() {
     ),
   );
 
+  const engine = extractor || capabilities.data?.default_extractor || "docling";
+  const modelPathFor = (id: string) =>
+    capabilities.data?.extractor_info?.find(info => info.extractor === id)?.model_path ?? "";
+  const needsMineru = (id: string) => id === "mineru" && !capabilities.data?.mineru_available;
+
   const handleDrop = (dropped: DroppedFile) => {
+    setTopicMode(false);
     setSelectedFile(dropped.file);
     setTitle(dropped.file.name.replace(/\.pdf$/i, ""));
     setAdvanced(dropped.advanced);
@@ -100,9 +123,10 @@ export function LibraryPage() {
       setPending({
         file: dropped.file,
         title: dropped.file.name.replace(/\.pdf$/i, ""),
-        extractor: capabilities.data?.default_extractor ?? "docling",
-        device: "auto",
-        modelPath: "",
+        extractor: engine,
+        device: capabilities.data?.extractor_device === "vulkan" ? "auto" : capabilities.data?.extractor_device || "auto",
+        modelPath: modelPathFor(engine),
+        mineruTier: tier || capabilities.data?.mineru_tier || "flash",
       });
     }
   };
@@ -127,6 +151,7 @@ export function LibraryPage() {
       extractor: pending.extractor,
       device: pending.device,
       modelPath: pending.modelPath,
+      mineruTier: pending.mineruTier,
     });
   };
 
@@ -136,7 +161,7 @@ export function LibraryPage() {
     <div {...handlers} className="relative min-h-screen">
       <Layout
         title="Socrata"
-        subtitle="Upload a paper or book chapter, get a study plan, and be questioned on what you read."
+        subtitle="Study a PDF or learn a topic from scratch. Read, practice and review at your own pace."
         actions={
           <>
             <Button variant="outline" onClick={() => navigate("/progress")}>
@@ -149,10 +174,11 @@ export function LibraryPage() {
         }
       >
         <LlmNotice />
-        <RuntimeNotice />
+        {!topicMode && engine === "docling" && <RuntimeNotice />}
 
         <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
+            {remove.isError && <ErrorNote>{remove.error.message}</ErrorNote>}
             {projects.isLoading ? (
               <Spinner label="Loading projects…" />
             ) : projects.isError ? (
@@ -162,8 +188,8 @@ export function LibraryPage() {
             ) : projects.data && projects.data.length > 0 ? (
               projects.data.map((project) => (
                 <Card key={project.id}>
-                  <CardHeader className="flex-row items-center justify-between gap-3 pb-3">
-                    <div>
+                  <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 pb-3">
+                    <div className="min-w-0 break-words">
                       <CardTitle>
                         <Link
                           to={`/projects/${project.id}`}
@@ -173,7 +199,7 @@ export function LibraryPage() {
                         </Link>
                       </CardTitle>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {project.source_filename} · {project.page_count} pages
+                        {project.source_kind === "topic" ? "AI topic course" : `${project.source_filename} · ${project.page_count} pages`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -181,11 +207,12 @@ export function LibraryPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => remove.mutate(project.id)}
+                        onClick={() => deleting === project.id ? remove.mutate(project.id) : setDeleting(project.id)}
                         disabled={remove.isPending}
                       >
-                        Delete
+                        {deleting === project.id ? "Confirm delete" : "Delete"}
                       </Button>
+                      {deleting === project.id && <Button size="sm" variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>}
                     </div>
                   </CardHeader>
                   {project.error ? (
@@ -198,7 +225,7 @@ export function LibraryPage() {
             ) : (
               <Card>
                 <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                  No projects yet. Upload a PDF to get started.
+                  No projects yet. Start with a PDF or describe a topic you want to learn.
                 </CardContent>
               </Card>
             )}
@@ -209,6 +236,15 @@ export function LibraryPage() {
               <CardTitle>New project</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="flex gap-1 rounded-lg bg-muted p-1">
+                {([[false, "Upload PDF"], [true, "Learn a topic"]] as const).map(([isTopic, label]) => (
+                  <button type="button" key={String(label)} aria-pressed={topicMode === isTopic}
+                    className="flex-1 rounded-md py-2 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                    onClick={() => setTopicMode(isTopic)}>{label}</button>
+                ))}
+              </div>
+              <div hidden={!topicMode}><TopicForm /></div>
+              <div hidden={topicMode} className="space-y-4">
               <Dropzone onDrop={handleDrop} disabled={upload.isPending} />
 
               <div className="space-y-1.5">
@@ -228,8 +264,7 @@ export function LibraryPage() {
                   }}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Parsing runs in the background. Keep the file reasonably small (a
-                  chapter or a paper).
+                  Up to 100 MB. Parsing runs locally in the background.
                 </p>
               </div>
 
@@ -245,26 +280,44 @@ export function LibraryPage() {
                 />
               </div>
 
+              <label className="block text-sm font-medium">Read with
+                <select className="mt-1 block w-full rounded-md border bg-background p-2" value={engine}
+                  onChange={event => setExtractor(event.target.value)}>
+                  {EXTRACTORS.map(option => <option value={option.id} key={option.id}>{option.label}</option>)}
+                </select>
+              </label>
+              {engine === "mineru" && (
+                <label className="block text-sm font-medium">MinerU tier
+                  <select className="mt-1 block w-full rounded-md border bg-background p-2" value={tier || capabilities.data?.mineru_tier || "flash"}
+                    onChange={event => setTier(event.target.value)}>
+                    {MINERU_TIERS.map(option => <option value={option.id} key={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+              )}
+              {needsMineru(engine) && capabilities.data && !advanced && <MineruSetup />}
+              {capabilities.isError && <ErrorNote>{capabilities.error.message}</ErrorNote>}
               {upload.isError ? (
                 <ErrorNote>{(upload.error as Error).message}</ErrorNote>
               ) : null}
 
               <Button
                 className="w-full"
-                disabled={!selectedFile || upload.isPending}
+                disabled={!selectedFile || upload.isPending || needsMineru(engine)}
                 onClick={() =>
-                  upload.mutate({ file: selectedFile!, title: title.trim() })
+                  upload.mutate({ file: selectedFile!, title: title.trim(), extractor: extractor || undefined,
+                    mineruTier: engine === "mineru" ? tier || capabilities.data?.mineru_tier : undefined })
                 }
               >
                 {upload.isPending ? "Uploading…" : "Upload and parse"}
               </Button>
+              </div>
             </CardContent>
           </Card>
         </div>
 
         {advanced && pending ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <Card className="w-full max-w-lg">
+            <Card className="max-h-[95vh] w-full max-w-lg overflow-y-auto">
               <CardHeader>
                 <CardTitle>Advanced upload</CardTitle>
               </CardHeader>
@@ -295,7 +348,7 @@ export function LibraryPage() {
                     id="adv-extractor"
                     value={pending.extractor}
                     onChange={(event) =>
-                      setPending({ ...pending, extractor: event.target.value })
+                      setPending({ ...pending, extractor: event.target.value, modelPath: modelPathFor(event.target.value) })
                     }
                     className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                   >
@@ -310,6 +363,7 @@ export function LibraryPage() {
                   </p>
                 </div>
 
+                {pending.extractor !== "pymupdf" && <>
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="adv-device">
                     Inference runner
@@ -322,13 +376,13 @@ export function LibraryPage() {
                     }
                     className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                   >
-                    {DEVICES.map((option) => (
+                    {devicesFor(pending.extractor).map((option) => (
                       <option key={option.id} value={option.id}>
                         {option.label}
                       </option>
                     ))}
                   </select>
-                  {devices ? (
+                  {devices && pending.extractor === "docling" ? (
                     <p className="text-xs text-muted-foreground">
                       Available here: {devices.available.join(", ")}
                       {devices.cuda_available
@@ -352,6 +406,7 @@ export function LibraryPage() {
                   />
                 </div>
 
+                </>}
                 {pending.extractor === "mineru" ? (
                   <div className="space-y-1.5">
                     <label className="text-sm font-medium" htmlFor="adv-tier">
@@ -360,7 +415,8 @@ export function LibraryPage() {
                     <select
                       id="adv-tier"
                       className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                      defaultValue="standard"
+                      value={pending.mineruTier}
+                      onChange={(event) => setPending({ ...pending, mineruTier: event.target.value })}
                     >
                       {MINERU_TIERS.map((option) => (
                         <option key={option.id} value={option.id}>
@@ -371,6 +427,7 @@ export function LibraryPage() {
                   </div>
                 ) : null}
 
+                {needsMineru(pending.extractor) && capabilities.data && <MineruSetup />}
                 {upload.isError ? (
                   <ErrorNote>{(upload.error as Error).message}</ErrorNote>
                 ) : null}
@@ -379,7 +436,7 @@ export function LibraryPage() {
                   <Button
                     className="flex-1"
                     onClick={confirmAdvanced}
-                    disabled={upload.isPending}
+                    disabled={upload.isPending || needsMineru(pending.extractor)}
                   >
                     {upload.isPending ? "Uploading…" : "Confirm and upload"}
                   </Button>

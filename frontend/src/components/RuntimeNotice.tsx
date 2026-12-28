@@ -6,8 +6,7 @@ import { Button } from "@/components/ui/button";
 /**
  * A notice that the extraction libraries are missing.
  *
- * The desktop app ships without torch, so the first thing a user sees is
- * that the app cannot read PDFs yet.  This offers the fix right there.
+ * Only Docling needs torch. Keep the other reading options discoverable.
  */
 export function RuntimeNotice() {
   const queryClient = useQueryClient();
@@ -38,12 +37,12 @@ export function RuntimeNotice() {
   return (
     <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
       <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
-        The extraction libraries are not installed
+        Docling needs its optional libraries
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        {status.detail} Socrata cannot read PDFs until they are there. The
-        download is a few hundred megabytes for the CPU build, and several
-        gigabytes for the CUDA one.
+        For selectable text, choose Built-in PDF text to read without a download.
+        MinerU and topic lessons don’t need these libraries. Docling’s CPU build is
+        several hundred MB; CUDA is several GB.
       </p>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

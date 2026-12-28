@@ -90,7 +90,10 @@ export function RuntimeLibraries() {
           "installed in the old folder is left there; remove it yourself if " +
           "you want the space back.",
       );
-      await queryClient.invalidateQueries({ queryKey: ["runtime"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["runtime"] }),
+        queryClient.invalidateQueries({ queryKey: ["capabilities"] }),
+      ]);
     },
     onError: (error) => {
       setFailed(true);

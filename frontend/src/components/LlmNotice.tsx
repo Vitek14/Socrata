@@ -6,9 +6,7 @@ import { Button } from "@/components/ui/button";
 /**
  * A notice that no model is set up.
  *
- * Without a model there are no objectives, no plan and no questions — the
- * app looks broken rather than unconfigured.  Saying so before the first
- * dialogue saves the user a timeout and a guess.
+ * Warn before the first dialogue, but don't block local PDF plans or cards.
  */
 export function LlmNotice() {
   const health = useQuery({
@@ -27,7 +25,7 @@ export function LlmNotice() {
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
         {health.data.llm_detail ||
-          "Plans, objectives and the dialogue need a model. Choose a provider in the settings."}
+          "Choose a provider for topic lessons, AI drafts and tutor dialogues."} You can still read PDFs, group chapters locally and make cards manually.
       </p>
       <Button size="sm" variant="outline" className="mt-3" asChild>
         <Link to="/settings">Open the settings</Link>

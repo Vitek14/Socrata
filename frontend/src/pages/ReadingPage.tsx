@@ -88,6 +88,8 @@ export function ReadingPage() {
   const data = session.data;
   const chapter = data.chapter;
   const dialogueDone = data.status === "completed";
+  const topic = chapter?.start_page === 0;
+  const location = topic ? `Lesson ${(data.plan_session?.order ?? 0) + 1}` : `Pages ${chapter?.start_page}–${chapter?.end_page}`;
 
   if (zen) {
     return (
@@ -99,7 +101,7 @@ export function ReadingPage() {
             </p>
             {chapter ? (
               <p className="text-xs text-muted-foreground">
-                pages {chapter.start_page}–{chapter.end_page}
+                {location}
               </p>
             ) : null}
           </div>
@@ -168,7 +170,7 @@ export function ReadingPage() {
       back={{ to: `/projects/${id}`, label: "Back to project" }}
       subtitle={
         chapter
-          ? `Pages ${chapter.start_page}–${chapter.end_page}${
+          ? `${location}${
               data.plan_session?.estimated_minutes
                 ? ` · ~${data.plan_session.estimated_minutes} min`
                 : ""
@@ -193,7 +195,7 @@ export function ReadingPage() {
         </>
       }
     >
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">
           {chapter?.learning_objectives.length ? (
             <Card>
@@ -216,7 +218,7 @@ export function ReadingPage() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
-                  Chapter text
+                  {topic ? "Lesson · AI generated" : "Session reading"}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -275,14 +277,13 @@ export function ReadingPage() {
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">
-                    When you finish this chapter, Socrata will question you on it
-                    instead of lecturing you.
+                    Test your understanding with a short dialogue about this reading.
                   </p>
                   <Button
                     className="w-full"
                     onClick={() => navigate(`/projects/${id}/socratic/${data.id}`)}
                   >
-                    I finished this chapter
+                    {data.current_turn ? "Continue dialogue" : "Start dialogue"}
                   </Button>
                 </>
               )}

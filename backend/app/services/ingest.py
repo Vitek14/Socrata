@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from app.services import settings as settings_service
 logger = logging.getLogger(__name__)
 
 
-def ingest_project(project_id: int, pdf_path: Path) -> None:
+def ingest_project(project_id: int, pdf_path: Path, overrides: dict[str, str] | None = None) -> None:
     """Parse the PDF and update the project.  Safe to run in a background task."""
     with Session(engine) as db:
         project = db.get(Project, project_id)
@@ -28,15 +29,13 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             logger.error("Project %s vanished before ingestion", project_id)
             return
 
-        media_dir = settings.media_root / str(project_id)
-        media_dir.mkdir(parents=True, exist_ok=True)
-
-        # Images live with the project; keep the old path working too.
-        project_media = project_files.project_media_dir(project_id)
-
-        extraction_config = settings_service.extraction_config(db)
-
         try:
+            media_dir = settings.media_root / str(project_id)
+            media_dir.mkdir(parents=True, exist_ok=True)
+            project_media = project_files.project_media_dir(project_id)
+            options = overrides or {}
+            defaults = settings_service.extraction_config(db, options.get("extractor"))
+            extraction_config = replace(defaults, **options)
             parsed, parser_name = parser.parse_pdf(
                 pdf_path, media_dir, extraction_config
             )
@@ -168,9 +167,8 @@ def ingest_project(project_id: int, pdf_path: Path) -> None:
             )
         except Exception as exc:
             logger.exception("Storing parsed content failed for project %s", project_id)
+            db.rollback()
             project.status = "failed"
             project.error = f"Storing parsed content failed: {exc}"
             db.add(project)
             db.commit()
-        finally:
-            pass

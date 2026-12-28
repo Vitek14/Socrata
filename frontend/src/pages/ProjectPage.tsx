@@ -6,6 +6,7 @@ import type { ChunkSize } from "@/api/types";
 import { openExternal } from "@/lib/desktop";
 import { Layout, StatusBadge, ErrorNote, Spinner } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
+import { AnkiPanel } from "@/components/AnkiPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ export function ProjectPage() {
   const queryClient = useQueryClient();
   const [chunkSize, setChunkSize] = useState<ChunkSize>("medium");
   const [pace, setPace] = useState("");
+  const [localPlan, setLocalPlan] = useState(true);
 
   const project = useQuery({
     queryKey: ["project", id],
@@ -35,7 +37,7 @@ export function ProjectPage() {
   });
 
   const plan = useMutation({
-    mutationFn: () => api.generatePlan(id, chunkSize, pace.trim() || undefined),
+    mutationFn: () => api.generatePlan(id, chunkSize, pace.trim() || undefined, localPlan),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
     },
@@ -56,6 +58,11 @@ export function ProjectPage() {
     },
   });
 
+  const attempts = project.data?.sessions.filter(s =>
+    project.data?.plan?.sessions.some(item => item.id === s.plan_session_id),
+  );
+  const current = attempts?.find(s => s.status === "in_progress");
+
   // "G" then "G" opens the gaps space.
   const pendingG = useRef(false);
 
@@ -66,19 +73,17 @@ export function ProjectPage() {
           keys: "p",
           description: "Generate the learning plan",
           action: () => {
-            if (project.data?.status === "ready") plan.mutate();
+            if (project.data?.status === "ready" && project.data.source_kind !== "topic" && !plan.isPending) plan.mutate();
           },
         },
         {
           keys: "r",
           description: "Start or continue reading",
           action: () => {
-            const existing = project.data?.sessions[0];
-            if (existing) {
-              navigate(`/projects/${id}/read/${existing.id}`);
-            } else {
-              const first = project.data?.plan?.sessions[0];
-              if (first) start.mutate(first.id);
+            if (current) {
+              navigate(`/projects/${id}/read/${current.id}`);
+            } else if (project.data?.plan && !start.isPending) {
+              start.mutate(undefined);
             }
           },
         },
@@ -86,7 +91,7 @@ export function ProjectPage() {
           keys: "f",
           description: "Open the Socratic dialogue",
           action: () => {
-            const existing = project.data?.sessions[0];
+            const existing = current ?? attempts?.[0];
             if (existing) navigate(`/projects/${id}/socratic/${existing.id}`);
           },
         },
@@ -106,7 +111,7 @@ export function ProjectPage() {
           },
         },
       ],
-      [id, navigate, plan, project.data, start],
+      [id, navigate, plan, project.data, start, attempts, current],
     ),
   );
 
@@ -127,6 +132,7 @@ export function ProjectPage() {
   }
 
   const data = project.data;
+  const topic = data.source_kind === "topic";
 
   return (
     <Layout
@@ -135,7 +141,8 @@ export function ProjectPage() {
       subtitle={
         <span className="flex flex-wrap items-center gap-2">
           <StatusBadge status={data.status} />
-          <span>{data.page_count} pages</span>
+          {topic ? <span>AI topic course · {data.chapters.length} lessons</span> : <>
+          <span>{data.page_count} pages · {data.parser}</span>
           <span>·</span>
           <span>{data.chapters.length} chapters</span>
           <span>·</span>
@@ -146,6 +153,7 @@ export function ProjectPage() {
               ? `${data.indexed_chunks} passages indexed`
               : "not indexed"}
           </span>
+          </>}
         </span>
       }
       actions={
@@ -153,6 +161,7 @@ export function ProjectPage() {
           <Button variant="outline" onClick={() => navigate(`/projects/${id}/gaps`)}>
             Gaps ({data.gaps.length})
           </Button>
+          {!topic && <>
           <Button
             variant="outline"
             onClick={() => void openExternal(api.originalDocumentUrl(id))}
@@ -168,8 +177,9 @@ export function ProjectPage() {
           >
             {reindex.isPending ? "Reindexing…" : "Reindex"}
           </Button>
-          {data.sessions[0] ? (
-            <Button onClick={() => navigate(`/projects/${id}/read/${data.sessions[0].id}`)}>
+          </>}
+          {current ? (
+            <Button onClick={() => navigate(`/projects/${id}/read/${current.id}`)}>
               Continue reading
             </Button>
           ) : null}
@@ -178,9 +188,20 @@ export function ProjectPage() {
     >
       {data.error ? <ErrorNote>{data.error}</ErrorNote> : null}
 
-      <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+      {data.extraction_warning && <p className="mb-4 break-words rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">{data.extraction_warning}</p>}
+      {start.isError && <ErrorNote>{start.error.message}</ErrorNote>}
+      {data.status === "ready" && <AnkiPanel key={data.id} project={data} />}
+      <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
         <div className="space-y-6">
-          <Card>
+          {topic ? (
+            <Card>
+              <CardHeader><CardTitle>Your learning goal</CardTitle></CardHeader>
+              <CardContent className="space-y-4">
+                <p className="whitespace-pre-line break-words text-sm">{data.topic}</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">Each lesson pairs a short reading with a tutor dialogue. These lessons are AI-generated, so verify important facts.</p>
+              </CardContent>
+            </Card>
+          ) : <Card>
             <CardHeader>
               <CardTitle>Learning plan</CardTitle>
             </CardHeader>
@@ -209,7 +230,11 @@ export function ProjectPage() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={localPlan} onChange={event => setLocalPlan(event.target.checked)} />
+                Group chapters locally · no AI tokens
+              </label>
+              {!localPlan && <div className="space-y-1.5">
                 <label className="text-sm font-medium" htmlFor="pace">
                   Pace (optional)
                 </label>
@@ -220,8 +245,14 @@ export function ProjectPage() {
                   placeholder="e.g. 30 minutes per session"
                   className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                 />
-              </div>
+                <p className="text-xs text-muted-foreground">Only headings and page ranges are sent. Up to {Math.ceil(data.chapters.length / 16)} model requests.</p>
+              </div>}
 
+              {Boolean(attempts?.length) && (
+                <p className="text-xs text-muted-foreground">
+                  Regenerating starts a new plan. Earlier sessions stay in your statistics, but chapter and objective progress will reset.
+                </p>
+              )}
               {plan.isError ? <ErrorNote>{(plan.error as Error).message}</ErrorNote> : null}
 
               <Button
@@ -242,7 +273,7 @@ export function ProjectPage() {
                 </p>
               ) : null}
             </CardContent>
-          </Card>
+          </Card>}
 
           {data.outline.length > 0 ? (
             <Card>
@@ -271,15 +302,14 @@ export function ProjectPage() {
           {!data.plan ? (
             <Card>
               <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                No plan yet. Pick a chunk size and generate one — the planner only
-                sees the document's headings, never the text itself.
+                {data.status === "parsing" ? "Reading the PDF…" : "Pick a session size. Group chapters locally or use AI for tailored objectives."}
               </CardContent>
             </Card>
           ) : (
             <>
               <p className="text-xs text-muted-foreground">
-                {data.plan.sessions.length} sessions · chunk size {data.plan.chunk_size}
-                {data.plan.model ? ` · model ${data.plan.model}` : ""}
+                {data.plan.sessions.length} {topic ? "lessons" : `sessions · chunk size ${data.plan.chunk_size}`}
+                {data.plan.model === "Local" ? " · grouped locally" : data.plan.model === "Local fallback" ? " · invalid AI groups replaced locally" : data.plan.model ? ` · model ${data.plan.model}` : ""}
               </p>
               {data.plan.sessions.map((planSession) => {
                 const existing = data.sessions.find(
@@ -294,11 +324,8 @@ export function ProjectPage() {
                             {planSession.order + 1}. {planSession.title}
                           </CardTitle>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            pages {planSession.page_start}–{planSession.page_end} ·{" "}
-                            ~{planSession.estimated_minutes} min · chapters{" "}
-                            {planSession.chapter_indexes
-                              .map((i) => i + 1)
-                              .join(", ")}
+                            ~{planSession.estimated_minutes} min
+                            {!topic && ` · pages ${planSession.page_start}–${planSession.page_end} · chapters ${planSession.chapter_indexes.map(i => i + 1).join(", ")}`}
                           </p>
                         </div>
                         {existing ? (

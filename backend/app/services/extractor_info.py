@@ -4,8 +4,7 @@ The two extractors cache their weights in their own way:
 
 * **Docling** downloads its layout and table models from Hugging Face into
   ``~/.cache/docling/models`` (or the directory given by ``artifacts_path``).
-* **MinerU** keeps its models wherever its own configuration says, usually
-  under ``~/.mineru/models``.
+* **MinerU** uses ``<library>/mineru/models`` for managed installations.
 
 This module reports the paths that are actually in use, whether the weights
 are there, and where to get them if they are not.
@@ -15,10 +14,11 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from app.services import mineru
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +39,9 @@ EXTRACTOR_SOURCES: dict[str, dict[str, Any]] = {
         "label": "MinerU",
         "homepage": "https://github.com/opendatalab/MinerU",
         "models_page": "https://huggingface.co/opendatalab",
-        "install": "pip install -U 'mineru[core]'",
+        "install": f"mineru=={mineru.VERSION}",
         "note": (
-            "MinerU downloads its models on the first run. Keep it in its own "
-            "virtual environment, and point MINERU_PYTHON at it."
+            "Install MinerU in Settings. It downloads models on first use."
         ),
     },
 }
@@ -91,30 +90,43 @@ def docling_cache_dir() -> Path:
     configured = os.environ.get("DOCLING_ARTIFACTS_PATH", "").strip()
     if configured:
         return Path(configured)
+    if root := os.getenv("SOCRATA_MODEL_DIR"):
+        return Path(root) / "docling"
     return _home() / ".cache" / "docling" / "models"
 
 
 def mineru_cache_dir() -> Path:
     """Where MinerU keeps its downloaded models."""
-    configured = os.environ.get("MINERU_MODEL_DIR", "").strip()
-    if configured:
-        return Path(configured)
-    return _home() / ".mineru" / "models"
+    return mineru.model_dir()
 
 
-def _has_models(directory: Path) -> bool:
+def has_docling_models(directory: Path) -> bool:
+    # Match the two layouts supported by Docling, not unrelated files or
+    # partial downloads in a Hugging Face cache.
+    repo = directory / "ds4sd--docling-models"
+    artifacts = (repo if repo.is_dir() else directory) / "model_artifacts"
     try:
-        if not directory.exists():
-            return False
-        # Any model file or a nested model folder counts.
-        for pattern in ("*.onnx", "*.safetensors", "*.bin", "*.pt"):
-            if next(directory.rglob(pattern), None) is not None:
-                return True
-        return any(
-            child.is_dir() and any(child.iterdir()) for child in directory.iterdir()
-        )
+        return all(any(p.suffix in {".safetensors", ".bin", ".pt"} for p in (artifacts / name).rglob("*"))
+                   for name in ("layout", "tableformer"))
     except OSError:
         return False
+
+
+def _hf_docling_cache() -> Path | None:
+    """Docling's automatic downloader keeps each model revision in the HF cache."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        layout = try_to_load_from_cache("ds4sd/docling-models", "model_artifacts/layout/model.safetensors",
+                                        revision="v2.1.0")
+        table = try_to_load_from_cache("ds4sd/docling-models",
+                                       "model_artifacts/tableformer/accurate/tableformer_accurate.safetensors",
+                                       revision="v2.2.0")
+        if isinstance(layout, str) and isinstance(table, str):
+            return Path(layout).parents[4]
+    except (ImportError, OSError):
+        pass
+    return None
 
 
 def describe(
@@ -134,13 +146,8 @@ def describe(
     )
 
     if extractor == "mineru":
-        info.installed = bool(mineru_python) and Path(mineru_python).exists()
+        info.installed, info.detail = mineru.probe(mineru_python)
         info.cache_dir = str(mineru_cache_dir())
-        if not info.installed:
-            info.detail = (
-                "MinerU was not found. Install it in its own environment and "
-                "point MINERU_PYTHON at its python.exe."
-            )
     else:
         try:
             import docling  # noqa: F401
@@ -153,11 +160,15 @@ def describe(
 
     info.model_path = model_path
     info.model_path_exists = bool(model_path) and Path(model_path).exists()
-    if model_path:
-        # The user pointed at their own weights.
-        info.models_present = _has_models(Path(model_path))
+    directory = Path(model_path or info.cache_dir).expanduser()
+    if extractor == "mineru":
+        info.models_present = any(directory.rglob("*.onnx"))
     else:
-        info.models_present = _has_models(Path(info.cache_dir))
+        info.models_present = has_docling_models(directory)
+        if not info.models_present and not model_path and not os.getenv("DOCLING_ARTIFACTS_PATH"):
+            cached = _hf_docling_cache()
+            if cached:
+                info.cache_dir, info.models_present = str(cached), True
 
     if info.installed and not info.models_present and not info.detail:
         info.detail = (
@@ -171,9 +182,10 @@ def describe(
 def all_extractors(
     model_path: str = "",
     mineru_python: str = "",
+    mineru_model_path: str = "",
 ) -> list[ExtractorInfo]:
     """Describe every extractor."""
     return [
         describe("docling", model_path, mineru_python),
-        describe("mineru", model_path, mineru_python),
+        describe("mineru", mineru_model_path, mineru_python),
     ]

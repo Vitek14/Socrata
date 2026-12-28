@@ -1,11 +1,11 @@
 # Socrata
 
-A local-first study companion. Upload a PDF (a book chapter, a paper, lecture
-notes), and Socrata will:
+A local-first study companion. Upload a PDF, or choose **Learn a topic** and
+describe what you want to understand. Socrata will:
 
-1. **Parse** it — text, structure/headings and images via [Docling](https://github.com/docling-project/docling) (with a PyMuPDF fallback).
-2. **Plan** it — an LLM turns the table of contents into an ordered learning plan
-   of sessions. The planner never reads the chapter bodies.
+1. **Prepare** the material — read a PDF with Docling, MinerU or built-in PDF text, or generate short lessons with examples from a topic.
+2. **Plan** it — group chapters locally for free or ask a model to plan from
+   headings and page ranges. The PDF planner never reads chapter bodies.
 3. **Question** you — after each chapter a Socratic dialogue streams over SSE,
    probing your understanding instead of lecturing you.
 4. **Remember** what you didn't get — every revealed gap lands in a per-project
@@ -37,13 +37,21 @@ One installer, and the app carries its own backend. Download the `.exe` or
 `.msi` for Windows, the `.AppImage` or `.deb` for Linux, and the backend
 starts with the app.
 
-On the first run, Socrata tells you that the extraction libraries are
-missing and offers to download them — the CPU build, or the CUDA build
-that matches your card. They go into the app's data folder, so nothing is
-installed system-wide. See [the desktop app](#the-desktop-app) for the
-details.
+For selectable text, choose **Built-in PDF text** to avoid downloading extraction
+models. For layout-aware parsing, install **MinerU** from the upload panel or
+choose a CPU or CUDA build for **Docling** in Settings. Nothing is installed
+system-wide. See [document extraction](#document-extraction) for details.
 
-Where the app keeps that data depends on the platform:
+On first launch the **Setup guide** walks through PDF tools and local or cloud
+LLM settings. Reopen it from Settings. For new writable installations the
+default is `SocrataData/` beside the desktop executable (beside the `.AppImage`
+on Linux). It holds the database including any saved API key, projects, logs,
+runtime and model caches. Keep this folder private and back it up before moving
+or uninstalling the app. Models served by separate applications such as Ollama
+and WebView preferences remain managed by those applications.
+
+Existing per-user databases stay in place to avoid an empty library on upgrade.
+If the installation directory is read-only, Socrata also uses per-user storage:
 
 | Platform | Folder |
 | --- | --- |
@@ -51,11 +59,9 @@ Where the app keeps that data depends on the platform:
 | Linux | `~/.local/share/app.socrata.study` |
 | macOS | `~/Library/Application Support/app.socrata.study` |
 
-It holds the database, the uploaded documents, the extraction libraries
-(`runtime/`) and `backend.log`. The installer itself goes to a folder that
-cannot be written to — the AppImage mounts itself read-only, and on Windows
-the app usually lands in `Program Files` — so nothing is ever written next
-to the app.
+An absolute `SOCRATA_DATA_DIR` overrides automatic selection. Explicit library
+and model locations still take precedence over defaults. The guide shows the
+active desktop data directory.
 
 ### Docker
 
@@ -168,12 +174,14 @@ curl http://localhost:8000/api/llm/ping    # one-token round trip
 1. **Upload** — on the home page, pick a PDF and press *Upload and parse*. The
    response returns immediately with a project id; parsing continues in a
    background task and the card flips from *Parsing…* to *Ready*.
-2. **Plan** — open the project, choose a chunk size (small / medium / large),
-   optionally a pace, and press *Generate plan*. You get a list of sessions with
-   page ranges, estimated minutes and learning objectives.
-3. **Read** — press *Start* on a session. The reading view shows the chapter
-   text, the extracted figures and the objectives for that chapter.
-4. **Dialogue** — press *I finished this chapter*. The tutor's first question
+   Alternatively, **Learn a topic** takes a goal, starting level and 2–6 lessons.
+   One model request creates a plan and short readings. Verify AI-generated facts.
+2. **Plan** — choose a session size. Local planning uses **no model calls**.
+   Uncheck local grouping for AI objectives and an optional pace hint (one request
+   per 16 chapters). Invalid or incomplete batches are grouped locally.
+3. **Read** — press *Start*. The reader shows every chapter and figure in that
+   session, plus its objectives. Topic projects already have a plan.
+4. **Dialogue** — press *Start dialogue*. The tutor's first question
    streams in. Answer in your own words; it asks one probing question at a time
    and closes on its own once the objectives are covered (or after the turn
    budget runs out).
@@ -188,6 +196,17 @@ curl http://localhost:8000/api/llm/ping    # one-token round trip
    covered: objectives demonstrated out of the total, chapters finished, gaps
    open and resolved, the last two weeks of activity and a study streak. Every
    number comes from what the app already recorded — no estimated minutes.
+   Activity counts student answers by UTC date, not tutor messages. The streak
+   can extend beyond 14 days. Objectives and finished chapters use current
+   plans; session, gap and exercise counts include earlier attempts.
+8. **Anki flashcards** — expand this on a project. Write cards yourself or
+   select a reading and press *Draft with AI* (one request with at most 3,600
+   characters). Review, edit and select cards before leaving the page. Drafts
+   are temporary. *Send to Anki* uses AnkiConnect v6 (add-on `2055492159`)
+   on `127.0.0.1:8765` on the **backend machine**, with Anki open and the
+   `Basic` note type (`Front`, `Back`). Duplicates are skipped. With Docker,
+   custom note types or no add-on, *Save text file* or *Copy* to a UTF-8
+   `.txt` file, then use **Anki → File → Import** (tab separator, HTML off).
 
 ### Reading
 
@@ -214,7 +233,7 @@ server.
 
 ### The extraction libraries
 
-The installer ships **without** torch. The extraction models need it, and
+The installer ships **without** torch. Docling needs it, and
 the CUDA build is several gigabytes — too much to make everyone download
 before they can read a paper.
 
@@ -248,8 +267,8 @@ any folder, on any drive — the native folder dialog in the desktop app,
 or a typed path in the browser. Changing it affects the next download;
 builds already installed stay where they are and keep working until you
 remove them with **Remove all builds**. `SOCRATA_LIBRARY_DIR` overrides
-the setting, for a deployment that pins it. The model weights (Docling,
-MinerU) are a separate download and follow `EXTRACTOR_MODEL_PATH`.
+the setting, for a deployment that pins it. The same library folder holds
+the private MinerU runtime. Model weights use separate per-extractor directories.
 
 While a build downloads, the panel shows a bar with the bytes done, the
 total and the current speed. Unpacking is not a download and has no total
@@ -267,7 +286,7 @@ you the version).
 The backend runs separately, so the shell reuses it:
 
 ```bash
-cd backend && uvicorn app.main:app --port 8765   # terminal 1
+cd backend && uvicorn app.main:app --port 18765   # terminal 1
 cd frontend && npm run tauri:dev                 # terminal 2
 ```
 
@@ -353,12 +372,12 @@ the CI workflow does the same thing on a Linux runner.
 stages the backend into `frontend/.tauri-backend`: the compiled binary
 when it exists, and the Python source as a fallback for development
 builds. At startup the shell runs the compiled binary on
-`127.0.0.1:8765` and stops it when the app closes. Without a compiled
+`127.0.0.1:18765` and stops it when the app closes. Without a compiled
 binary it looks for a Python on the `PATH` instead.
 
 The shell starts the backend in the background and tells the frontend
 where it keeps its data, so the app is never handed a read-only folder:
-`SOCRATA_DATA_DIR` points into the per-user data folder above. The
+`SOCRATA_DATA_DIR` points into the writable data folder selected above. The
 backend's own output goes to `backend.log` there — the Windows build has
 no console, so that file is the only place a failure shows up. **Settings
 → Backend → Backend process** shows the same state, the last lines of the
@@ -370,7 +389,7 @@ so the first start of an AppImage takes noticeably longer than the rest;
 the app keeps waiting and shows how long it has been waiting and what the
 backend is printing.
 
-> The desktop build talks to the backend over plain HTTP on `127.0.0.1:8765`.
+> The desktop build uses `127.0.0.1:18765` to leave port 8765 free for AnkiConnect.
 > That is loopback-only and never leaves the machine.
 
 ---
@@ -448,9 +467,9 @@ alembic revision --autogenerate -m "init"
 alembic upgrade head
 ```
 
-**MinerU only works natively** — it runs in its own virtual environment, which
-a container cannot reach. The settings screen says so when it is not
-available.
+MinerU must be installed **where the backend runs**. A Docker backend cannot
+use the host's Python environment. Mount a writable persistent library folder
+(`SOCRATA_LIBRARY_DIR`) if installing inside the container.
 
 ### Frontend
 
@@ -489,6 +508,8 @@ cd frontend && npm run dev
 | `PUT` | `/api/settings` | Update the runtime configuration |
 | `GET` | `/api/settings/models` | Model catalogue with download links |
 | `GET` | `/api/settings/capabilities` | Which runners and extractors this machine offers |
+| `POST` | `/api/settings/mineru/install` | Install or repair the private MinerU environment |
+| `GET` | `/api/settings/mineru/progress` | Current installation phase and elapsed seconds |
 | `POST` | `/api/settings/discover-models` | Ask the provider which models it has |
 | `POST` | `/api/settings/test-connection` | Send a tiny completion to check the link |
 | `GET` | `/api/settings/available-models` | Models the provider exposes |
@@ -496,10 +517,14 @@ cd frontend && npm run dev
 | `POST` | `/api/settings/unload` | Release the local model so the GPU is freed |
 | `POST` | `/api/settings/apply-catalogue/{model_id}` | Select a catalogue entry |
 | `POST` | `/api/projects` | Upload a PDF (multipart). Returns the project immediately; parsing runs in the background |
+| `POST` | `/api/projects/topic` | Create a topic course from `topic`, `level` and `lessons` |
+| `GET` | `/api/progress` | Recorded activity, project metrics and totals |
+| `POST` | `/api/anki/draft/{chapter_id}` | Draft editable cards from one reading using the configured model |
+| `POST` | `/api/anki/send` | Send `deck` and reviewed `cards` to local AnkiConnect |
 | `GET` | `/api/projects` | List projects |
 | `GET` | `/api/projects/{id}` | Full project detail (chapters, images, plan, sessions, gaps) |
 | `DELETE` | `/api/projects/{id}` | Delete a project and its stored files |
-| `POST` | `/api/projects/{id}/plan` | Generate a learning plan — body `{"chunk_size": "small\|medium\|large", "pace": "..."}` |
+| `POST` | `/api/projects/{id}/plan` | Group chapters locally by default. For AI planning: `{"chunk_size":"medium", "local":false, "pace":"30 minutes"}` |
 | `POST` | `/api/projects/{id}/reindex` | Rebuild the vector index for a project |
 | `GET` | `/api/projects/{id}/document` | The original PDF |
 | `GET` | `/api/projects/{id}/text` | The extracted text, as Markdown |
@@ -535,9 +560,8 @@ paragraph does not read as if a clause is missing.
 
 ## How the dialogue terminates
 
-* **Objectives.** A chapter's learning objectives come from the plan when the
-  LLM supplied them, otherwise they are generated once from the chapter's
-  headings and persisted on the chapter. They are the stopping criterion.
+* **Objectives.** Each plan supplies the objectives. Local grouping uses one
+  goal per chapter; AI plans and topic courses can supply more specific goals.
 * **Coverage.** The tutor emits `[[COVERED:0,2]]` when the student demonstrates
   an objective. Every objective covered closes the dialogue.
 * **Turn budget.** `SOCRATIC_MAX_TURNS` (default 6) is a floor, not the whole
@@ -560,36 +584,40 @@ paragraph does not read as if a clause is missing.
 
 ## Document extraction
 
-Socrata reads a PDF with one of two extractors, and the choice is made in the
-**Document extraction** panel of the settings screen.
+Choose a default in **Settings → Document extraction** or select an extractor
+for a single upload. A per-upload override never changes saved settings.
 
 | Extractor | Notes |
 | --- | --- |
 | **Docling** (default) | Fast, good with headings and tables. Runs in-process. |
-| **MinerU** | Heavier, better with formulas and complex layouts. Runs in its own virtual environment. |
+| **MinerU** | Layout-aware parsing in a separate environment. Flash is the lightest tier. |
+| **Built-in PDF text** | No extraction models required. For selectable text; not OCR. |
 
-**Model directory** — point this at a folder of already-downloaded weights and
-the extractor uses them instead of fetching them again. Leave it empty to use
-the library's own cache.
+**Model directory** — Docling and MinerU keep separate paths. Select an extractor
+before choosing its directory, or leave it empty for the default cache.
+`EXTRACTOR_MODEL_PATH` initializes the selected extractor on a fresh install.
 
-**Inference runner** — `Automatic`, `CPU`, `CUDA` or `Vulkan`. The choice is
-resolved against what the machine actually offers, and the settings screen
-shows the result:
+**Inference runner** — choose `Automatic`, `CPU`, or request `CUDA` (Docling)
+or `GPU` (MinerU). Docling checks torch and falls back to CPU when CUDA isn't
+available. MinerU uses its own ONNX runtime; the Docling CUDA status does not
+indicate which accelerator MinerU can use.
 
-```
-Available runners: cpu, cuda
-CUDA: yes — NVIDIA GeForce RTX 4060 Ti
-Vulkan: no
-```
+**MinerU setup:** select MinerU in **Upload PDF → Read with** and press
+**Install MinerU**, or use **Settings → Document extraction → Models** to
+install or repair it. Choose your library drive first if needed. The installer
+shows its current step and elapsed time. The bundled `uv` creates an isolated
+Python 3.12 environment under `<library>/mineru`, installs `mineru==4.5.6`,
+and checks that the parser and ONNX runtime import.
+No system-wide package changes. Select **MinerU**, choose **Flash** to start,
+and save. The first parse downloads weights; higher tiers can take several GB.
+Scans and different devices can need additional weights. If you plan to work
+offline, parse a representative scan with the chosen tier and device first.
+An existing compatible environment can instead be used via `MINERU_PYTHON`
+(the interpreter, not the `mineru` command) if no managed install is present.
 
-`Automatic` picks the GPU when there is one and falls back to the CPU
-otherwise. The same resolution happens at extraction time, so a runner that
-turns out to be unavailable falls back rather than failing.
-
-MinerU runs outside the backend process, in its own virtual environment. Point
-`MINERU_PYTHON` at that environment's `python.exe` (or leave it empty and
-Socrata searches the PATH). It only works when the backend runs natively —
-the settings screen says so when it cannot be reached.
+The project reports the parser actually used, including warnings when a model
+fails or substantial missing text is recovered from the PDF. Existing projects
+are not overwritten: upload the original again to apply parsing changes.
 
 **The model weights** are a separate download from the libraries. Docling
 fetches its layout and table models from Hugging Face on first use, into
@@ -661,25 +689,25 @@ no restart, no editing `.env`:
 | **Model id** | Sent verbatim to the provider. **Retrieve models** fills it in from the provider; a hand-typed id wins. |
 | **Document extraction** | The extractor, the model directory and the inference runner. |
 | **Vector search** | Index every chapter with Chroma and retrieve the passages relevant to each answer, instead of truncating the chapter. |
-| **Passages per turn** | How many retrieved passages go into each prompt. More coverage, longer prompt. |
+| **Passages per turn** | Maximum number of passages to retrieve. |
+| **Reading material per turn** | Character budget shared by the passages or local excerpts. |
 | **Storage** | Where the project folders and the original documents are written. |
 | **Backend address** | Where the frontend reaches the backend. A desktop build points this at `127.0.0.1`. |
 | **Unload when idle** | Release the GPU after a dialogue finishes. Applies to local providers. |
 
 ### Storage
 
-Every project gets its own folder:
+Every PDF project gets its own folder. Topic courses are stored in the database:
 
 ```
 projects/
   <project-id>/
     document.pdf     the original, opened by the "Original" button
-    document.md      the extracted text
+    text/document.md the extracted text
     media/           the extracted images
 ```
 
-Point **Project folder** anywhere to move them, and **Documents folder** to
-collect the originals in one place instead.
+Changing **Project folder** affects new files. It does not move existing ones.
 
 ### Freeing the GPU
 
@@ -703,9 +731,14 @@ no extra service to start.
   sentence boundaries (≈1 200 characters with overlap) and embedded.
 - Each turn, the passages most relevant to what the student just said are
   retrieved and put in front of the tutor instead of a truncated chapter.
-- Retrieval is restricted to the chapter under study.
-- If the index is unavailable, the dialogue falls back to the previous
-  behaviour (truncated chapter text), so nothing breaks.
+- Retrieval covers all chapters in the session. For short sessions the text
+  fits directly. Without an index, relevant blocks and the beginning and end
+  are sampled locally. Previously retrieved passages are not replayed in chat.
+- **Settings → Dialogue → Reading material per turn** bounds the excerpts.
+  The default is 4,200 source characters (2,000 in Economy, 12,000 in Detailed).
+  Chat history is separately limited to the last eight messages and 3,200
+  characters. The instructions and current answer are additional; these are
+  character budgets, not provider token or cost guarantees.
 
 The embedding model is Chroma's built-in ONNX `all-MiniLM-L6-v2` (384
 dimensions), downloaded once and cached — no API key and no GPU needed. Point
@@ -765,6 +798,8 @@ cd backend
 .venv/Scripts/python.exe tests/test_vectorstore.py        # chunking + retrieval, no LLM needed
 .venv/Scripts/python.exe tests/test_sse_flow.py          # SSE stream + retrieval + auto-unload
 .venv/Scripts/python.exe tests/test_api_flow.py           # full flow against a stub LLM
+.venv/Scripts/python.exe tests/test_study_flow.py         # plans, topic courses, progress, Anki and installer checks
+.venv/Scripts/python.exe tests/test_page_integrity.py     # 240-page regression; see test README for real OCR runs
 .venv/Scripts/python.exe tests/test_api_flow_real_llm.py # full flow against a real LLM
 ```
 
@@ -774,15 +809,14 @@ See `backend/tests/README.md` for details.
 
 ## Known limitations (MVP)
 
-* **Context window.** With vector search enabled (the default) the tutor receives
-  the passages most relevant to each answer, so long chapters are no longer
-  cut off. Without an index it falls back to truncating the chapter text to
-  `SOCRATIC_CONTEXT_CHARS` (default 12 000 characters).
+* **Context window.** The tutor only sees excerpts of long readings. Vector
+  search (on by default) retrieves relevant passages; without an index the app
+  samples locally. Either approach can miss details.
 * **Retrieval is plain vector search.** No re-ranking, no hybrid search, no
   query expansion. The passages are the top-k cosine matches.
-* **Chapter detection is heuristic.** Docling headings are used when present;
-  otherwise the document is split into even page ranges. Fine for papers and
-  short chapters.
+* **Chapter detection is heuristic.** The parser prefers PDF bookmarks, then
+  extracted headings, then page ranges. It preserves physical pages including
+  front matter and blanks. Sections starting on the same page can be grouped.
 * **Single user.** No authentication; the app assumes a single local user.
 * **The desktop installer is large.** The backend is compiled in, so the
   installer is a few hundred megabytes. The extraction libraries are not
@@ -797,20 +831,20 @@ See `backend/tests/README.md` for details.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///./socrata.db` | SQLAlchemy URL (PostgreSQL in Docker) |
-| `LLM_BASE_URL` | `http://localhost:8080/v1` | OpenAI-compatible base URL |
+| `LLM_BASE_URL` | `http://localhost:9931/v1` | OpenAI-compatible base URL |
 | `LLM_API_KEY` | *(empty)* | API key; optional for local servers |
 | `LLM_MODEL` | *(empty)* | Model id sent to the provider — never hardcoded |
 | `OPENROUTER_SITE_URL` | *(empty)* | Optional `HTTP-Referer` header |
 | `OPENROUTER_SITE_NAME` | *(empty)* | Optional `X-Title` header |
-| `SOCRATIC_MAX_TURNS` | `6` | Maximum questions per dialogue |
-| `SOCRATIC_CONTEXT_CHARS` | `12000` | Chapter text budget when no vector index is available |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
+| `SOCRATIC_MAX_TURNS` | `6` | Base turn budget, increased for longer objective lists |
+| `SOCRATIC_CONTEXT_CHARS` | `4200` | Source excerpt budget per turn until changed in Settings |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. The desktop shell sets a local allowlist. |
 | `FRONTEND_PORT` | `3000` | Host port for the frontend (Nginx) |
 | `DEBUG` | `false` | Verbose logging |
 | `SOCRATA_PORT` | `8000` | The port the API listens on |
 | `SOCRATA_HOST` | `127.0.0.1` | The address the API binds to |
-| `SOCRATA_DATA_DIR` | *(next to the app)* | Where the data is kept, when frozen |
-| `SOCRATA_LIBRARY_DIR` | *(next to the app)* | Where the extraction libraries are installed |
+| `SOCRATA_DATA_DIR` | `SocrataData` beside the app when writable, otherwise per-user | Where the desktop app keeps data |
+| `SOCRATA_LIBRARY_DIR` | `<data>/runtime` | Where the extraction libraries and managed MinerU environment are installed |
 
 The LLM settings in `.env` are the **defaults**. Once you save anything in the
 Settings screen the database takes over, so the app keeps working without

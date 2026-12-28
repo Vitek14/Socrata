@@ -9,6 +9,7 @@ the student's answer instead of sending a truncated chapter.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -63,6 +64,12 @@ def get_client(storage_dir: Path):
         try:
             import chromadb
             from chromadb.config import Settings as ChromaSettings
+
+            if model_root := os.getenv("SOCRATA_MODEL_DIR"):
+                # Chroma's built-in embedder otherwise hardcodes ~/.cache/chroma.
+                from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
+
+                ONNXMiniLM_L6_V2.DOWNLOAD_PATH = Path(model_root) / "chroma" / ONNXMiniLM_L6_V2.MODEL_NAME
         except ImportError:  # pragma: no cover - optional dependency
             logger.warning("chromadb is not installed; vector search is unavailable")
             return None
@@ -245,6 +252,8 @@ def index_project(
 
 
 def delete_project(storage_dir: Path, project_id: int) -> None:
+    if not _index_root(storage_dir).exists():
+        return
     client = get_client(storage_dir)
     if client is None:
         return
@@ -279,6 +288,8 @@ def query(
     When ``chapter_ids`` is given the search is restricted to those chapters,
     so the tutor only sees material from the session being studied.
     """
+    if not _index_root(storage_dir).exists():
+        return []
     client = get_client(storage_dir)
     if client is None:
         return []

@@ -17,10 +17,18 @@ class ProjectCreate(BaseModel):
     title: str | None = None
 
 
+class TopicRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    topic: str = Field(min_length=2, max_length=1200)
+    level: str = Field(default="beginner", pattern="^(beginner|intermediate|advanced)$")
+    lessons: int = Field(default=3, ge=2, le=6)
+
+
 class ProjectBrief(ORMModel):
     id: int
     title: str
     source_filename: str
+    source_kind: str = "pdf"
     status: str
     error: str | None = None
     page_count: int
@@ -30,6 +38,9 @@ class ProjectBrief(ORMModel):
 
 
 class ProjectDetail(ProjectBrief):
+    parser: str = ""
+    extraction_warning: str = ""
+    topic: str = ""
     outline: list[dict[str, Any]] = Field(default_factory=list)
     chapters: list["ChapterOut"] = Field(default_factory=list)
     images: list["ImageOut"] = Field(default_factory=list)
@@ -65,7 +76,8 @@ class ImageOut(ORMModel):
 # --- Plan ---------------------------------------------------------------
 class PlanRequest(BaseModel):
     chunk_size: str = Field(default="medium", pattern="^(small|medium|large)$")
-    pace: str | None = Field(default=None, description="Optional pace hint, e.g. '30 min per session'")
+    pace: str | None = Field(default=None, max_length=200)
+    local: bool = True
 
 
 class PlanSessionOut(ORMModel):
@@ -115,6 +127,7 @@ class SocraticStartRequest(BaseModel):
 
 
 class SocraticReplyRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     content: str = Field(min_length=1)
 
 
@@ -168,11 +181,13 @@ class SettingsOut(BaseModel):
     retrieval_top_k: int
     extractor: str
     extractor_model_path: str
+    mineru_model_path: str
     extractor_device: str
     mineru_tier: str
     mineru_local: bool
     formula_enrichment: bool
     socratic_language: str
+    context_chars: int
     projects_dir: str
     documents_dir: str
     updated_at: dt.datetime
@@ -189,13 +204,15 @@ class SettingsUpdate(BaseModel):
     vector_search_enabled: bool | None = None
     embedding_model: str | None = None
     retrieval_top_k: int | None = Field(default=None, ge=1, le=32)
-    extractor: str | None = None
+    extractor: str | None = Field(default=None, pattern="^(docling|mineru|pymupdf)$")
     extractor_model_path: str | None = None
-    extractor_device: str | None = None
-    mineru_tier: str | None = None
+    mineru_model_path: str | None = None
+    extractor_device: str | None = Field(default=None, pattern="^(auto|cpu|cuda|vulkan)$")
+    mineru_tier: str | None = Field(default=None, pattern="^(flash|basic|standard|advanced)$")
     mineru_local: bool | None = None
     formula_enrichment: bool | None = None
     socratic_language: str | None = None
+    context_chars: int | None = Field(default=None, ge=1000, le=24000)
     projects_dir: str | None = None
     documents_dir: str | None = None
 

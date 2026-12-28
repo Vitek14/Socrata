@@ -277,7 +277,10 @@ def test_connection(
     """Send a tiny completion to check the provider really answers."""
     from app.services import llm_client
 
-    client = llm_client.get_client()
+    from app.services.settings import LlmConfig
+
+    # Testing unsaved settings must not redirect concurrent tutor requests.
+    client = llm_client._build_client(LlmConfig(provider, base_url, api_key, model))
     started = __import__("time").perf_counter()
     try:
         response = client.chat.completions.create(
@@ -294,6 +297,9 @@ def test_connection(
             "provider": provider,
             "base_url": base_url,
         }
+
+    finally:
+        client.close()
 
     elapsed = int((__import__("time").perf_counter() - started) * 1000)
     message = response.choices[0].message

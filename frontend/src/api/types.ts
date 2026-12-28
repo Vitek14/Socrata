@@ -4,6 +4,7 @@ export interface ProjectBrief {
   id: number;
   title: string;
   source_filename: string;
+  source_kind: "pdf" | "topic";
   status: "parsing" | "ready" | "failed";
   error: string | null;
   page_count: number;
@@ -102,7 +103,15 @@ export interface SocraticMessage {
   created_at: string;
 }
 
+export interface Flashcard {
+  front: string;
+  back: string;
+}
+
 export interface ProjectDetail extends ProjectBrief {
+  parser: string;
+  extraction_warning: string;
+  topic: string;
   outline: { title: string; level: number; page: number }[];
   chapters: Chapter[];
   images: ImageAsset[];
@@ -125,11 +134,13 @@ export interface AppSettings {
   retrieval_top_k: number;
   extractor: string;
   extractor_model_path: string;
+  mineru_model_path: string;
   extractor_device: string;
   mineru_tier: string;
   mineru_local: boolean;
   formula_enrichment: boolean;
   socratic_language: string;
+  context_chars: number;
   projects_dir: string;
   documents_dir: string;
   updated_at: string;
@@ -148,11 +159,13 @@ export interface SettingsUpdate {
   retrieval_top_k?: number;
   extractor?: string;
   extractor_model_path?: string;
+  mineru_model_path?: string;
   extractor_device?: string;
   mineru_tier?: string;
   mineru_local?: boolean;
   formula_enrichment?: boolean;
   socratic_language?: string;
+  context_chars?: number;
   projects_dir?: string;
   documents_dir?: string;
 }
@@ -290,7 +303,9 @@ export interface Capabilities {
   };
   cuda_note?: string;
   model_path?: string;
+  extractor_device: string;
   mineru_available: boolean;
+  mineru_tier: string;
   mineru_python: string;
   mineru_detail?: string;
   extractors: string[];

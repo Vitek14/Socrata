@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from app.api.routes import (
+    anki,
     llm,
     progress,
     projects,
@@ -88,6 +89,7 @@ app.include_router(sessions.router)
 app.include_router(llm.router)
 app.include_router(settings_routes.router)
 app.include_router(progress.router)
+app.include_router(anki.router)
 
 
 @app.get("/api/health", tags=["meta"])

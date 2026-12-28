@@ -11,6 +11,7 @@ import datetime as dt
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from sqlmodel import Session
 
@@ -54,7 +55,8 @@ def get_settings_row(db: Session) -> AppSettings:
         embedding_model="default",
         retrieval_top_k=6,
         extractor=env_settings.extractor,
-        extractor_model_path=env_settings.extractor_model_path,
+        extractor_model_path=env_settings.extractor_model_path if env_settings.extractor != "mineru" else "",
+        mineru_model_path=env_settings.extractor_model_path if env_settings.extractor == "mineru" else "",
         extractor_device=env_settings.extractor_device,
         mineru_tier=env_settings.mineru_tier,
         mineru_local=True,
@@ -63,8 +65,19 @@ def get_settings_row(db: Session) -> AppSettings:
         projects_dir="",
         documents_dir="",
     )
+    from sqlalchemy.exc import IntegrityError
+
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Health and capabilities can race to initialise the singleton when
+        # the desktop opens a brand new library.
+        db.rollback()
+        existing = db.get(AppSettings, 1)
+        if existing is None:
+            raise
+        return existing
     db.refresh(row)
     return row
 
@@ -75,7 +88,7 @@ def effective_config(db: Session) -> LlmConfig:
     return LlmConfig(
         provider=row.provider,
         base_url=row.base_url or env_settings.llm_base_url,
-        api_key=row.api_key or env_settings.llm_api_key,
+        api_key=row.api_key or "",
         model=row.model or env_settings.llm_model,
         model_override=row.model_override,
         openrouter_site_url=env_settings.openrouter_site_url,
@@ -86,6 +99,10 @@ def effective_config(db: Session) -> LlmConfig:
 def save_settings(db: Session, values: dict[str, object]) -> AppSettings:
     """Update the settings row and reset the cached LLM client."""
     row = get_settings_row(db)
+    # A saved secret belongs only to the endpoint it was entered for.
+    if (values.get('provider') not in (None, row.provider)
+            or values.get('base_url') not in (None, row.base_url)):
+        row.api_key = ""
     for key, value in values.items():
         if value is None:
             continue
@@ -142,14 +159,15 @@ def documents_root(storage_dir: Path) -> Path:
     return projects_root(storage_dir) / "documents"
 
 
-def extraction_config(db: Session) -> Any:
+def extraction_config(db: Session, extractor: str | None = None) -> Any:
     """The document-extraction configuration for this run."""
     from app.services import extraction
 
     row = get_settings_row(db)
+    selected = extractor or row.extractor
     return extraction.ExtractionConfig(
-        extractor=row.extractor,
-        model_path=row.extractor_model_path,
+        extractor=selected,
+        model_path=row.mineru_model_path if selected == "mineru" else row.extractor_model_path,
         device=row.extractor_device,
         mineru_tier=row.mineru_tier,
         mineru_local=row.mineru_local,

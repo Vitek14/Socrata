@@ -25,12 +25,14 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("app_settings", "model_override", "BOOLEAN DEFAULT FALSE"),
     ("app_settings", "extractor", "VARCHAR"),
     ("app_settings", "extractor_model_path", "VARCHAR"),
+    ("app_settings", "mineru_model_path", "VARCHAR DEFAULT ''"),
     ("app_settings", "extractor_device", "VARCHAR"),
     ("app_settings", "mineru_tier", "VARCHAR"),
     ("app_settings", "mineru_local", "BOOLEAN DEFAULT TRUE"),
     ("app_settings", "projects_dir", "VARCHAR"),
     ("app_settings", "documents_dir", "VARCHAR"),
     ("app_settings", "socratic_language", "VARCHAR"),
+    ("app_settings", "context_chars", "INTEGER"),
     ("app_settings", "formula_enrichment", "BOOLEAN DEFAULT FALSE"),
 ]
 
@@ -39,7 +41,7 @@ BACKFILL: list[tuple[str, str, str]] = [
     ("app_settings", "extractor", "'docling'"),
     ("app_settings", "extractor_model_path", "''"),
     ("app_settings", "extractor_device", "'auto'"),
-    ("app_settings", "mineru_tier", "'standard'"),
+    ("app_settings", "mineru_tier", "'flash'"),
     ("app_settings", "projects_dir", "''"),
     ("app_settings", "documents_dir", "''"),
     ("app_settings", "socratic_language", "'auto'"),
@@ -68,6 +70,13 @@ def apply_migrations(engine: Engine) -> None:
         try:
             with engine.begin() as connection:
                 connection.execute(text(statement))
+                # Older versions shared one folder. Preserve it for whichever
+                # extractor the user had selected, once, on upgrade.
+                if column == "mineru_model_path":
+                    connection.execute(text(
+                        "UPDATE app_settings SET mineru_model_path = COALESCE(extractor_model_path, ''), "
+                        "extractor_model_path = '' WHERE extractor = 'mineru'"
+                    ))
             logger.info("Added column %s.%s", table, column)
         except Exception:
             logger.warning(

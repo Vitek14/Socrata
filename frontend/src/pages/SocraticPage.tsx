@@ -151,7 +151,7 @@ export function SocraticPage() {
 
   // Restore the objectives already demonstrated (the backend persists them).
   useEffect(() => {
-    if (!session.data?.covered_objectives?.length) return;
+    if (!session.data) return;
     setCovered(session.data.covered_objectives);
     setRemaining(
       (session.data.chapter?.learning_objectives ?? []).filter(
@@ -170,7 +170,9 @@ export function SocraticPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [bubbles]);
 
-  const runTurn = async (path: string, body: unknown) => {
+  const runTurn = async (path: string, body: unknown, answer?: string) => {
+    let receivedTurn = false;
+    let failure = "";
     setError(null);
     setStreaming(true);
     setBubbles((previous) => [...previous, { role: "assistant", content: "" }]);
@@ -189,6 +191,7 @@ export function SocraticPage() {
           return updated;
         }),
       onTurn: (payload) => {
+        receivedTurn = true;
         const coveredObjectives = (payload.covered_objectives as string[]) ?? [];
         const remainingObjectives = (payload.remaining_objectives as string[]) ?? [];
         const newGaps = (payload.gaps as string[]) ?? [];
@@ -196,39 +199,35 @@ export function SocraticPage() {
         setCovered(coveredObjectives);
         setRemaining(remainingObjectives);
         setGaps((previous) => [...previous, ...newGaps]);
-        if (passages.length > 0) setRetrieved(passages);
-
+        setRetrieved(passages);
+        // Replace the streaming placeholder with the same sequence as history.
         const task = payload.task as Task | null | undefined;
-        if (task) {
-          setBubbles((previous) => [
-            ...previous,
-            { role: "assistant", content: "", kind: "task", task },
-          ]);
-        }
         const check = payload.check as Check | null | undefined;
-        if (check) {
-          setBubbles((previous) => [
-            ...previous,
-            { role: "assistant", content: "", kind: "check", check },
-          ]);
-        }
+        const content = String(payload.text ?? "").trim();
+        const turn: Bubble[] = [];
+        if (task) turn.push({ role: "assistant", content: "", kind: "task", task });
+        if (check) turn.push({ role: "assistant", content: "", kind: "check", check });
+        if (content) turn.push({ role: "assistant", content });
+        setBubbles(previous => [...previous.slice(0, -1), ...turn]);
 
         if (payload.done) setDone(true);
       },
       onDone: () => {
         setDone(true);
       },
-      onError: (detail) => {
-        setError(detail);
-        setBubbles((previous) =>
-          previous[previous.length - 1]?.content === ""
-            ? previous.slice(0, -1)
-            : previous,
-        );
-      },
-    });
+      onError: (detail) => { failure = detail; },
+    }).catch((err: Error) => { failure = err.message; });
 
+    if (!receivedTurn) {
+      setError(failure || "The connection closed before the tutor finished.");
+      // Neither an unanswered question nor a failed submission is in history.
+      // Preserve the student's work and let them decide whether to retry.
+      setBubbles(previous => previous.slice(0, answer ? -2 : -1));
+      if (answer) setDraft(answer);
+    }
     setStreaming(false);
+    void queryClient.invalidateQueries({ queryKey: ["progress"] });
+    void queryClient.invalidateQueries({ queryKey: ["project-gaps", id] });
     await queryClient.invalidateQueries({ queryKey: ["session", sid] });
     await queryClient.invalidateQueries({ queryKey: ["messages", sid] });
     await queryClient.invalidateQueries({ queryKey: ["project", id] });
@@ -252,7 +251,7 @@ export function SocraticPage() {
     if (!content || streaming) return;
     setDraft("");
     setBubbles((previous) => [...previous, { role: "user", content, kind: "answer" }]);
-    await runTurn(`/api/sessions/${sid}/socratic/reply`, { content });
+    await runTurn(`/api/sessions/${sid}/socratic/reply`, { content }, content);
   };
 
   if (session.isLoading) {
@@ -351,8 +350,9 @@ export function SocraticPage() {
 
       <Card>
         <CardContent className="space-y-4 pt-5">
-          {bubbles.length === 0 && !streaming ? (
-            <Spinner label="Waiting for the first question…" />
+          {bubbles.length === 0 && !streaming && !done ? (
+            error ? <Button onClick={() => void runTurn(`/api/sessions/${sid}/socratic/start`, {})}>Retry first question</Button>
+              : <Spinner label="Waiting for the first question…" />
           ) : null}
 
           {bubbles.map((bubble, index) => {
@@ -412,7 +412,7 @@ export function SocraticPage() {
                 <Button onClick={() => navigate(`/projects/${id}`)}>Back to project</Button>
               </div>
             </div>
-          ) : (
+          ) : bubbles.length > 0 ? (
             <div className="space-y-2 pt-2">
               <Textarea
                 value={draft}
@@ -435,7 +435,7 @@ export function SocraticPage() {
                 </Button>
               </div>
             </div>
-          )}
+          ) : null}
         </CardContent>
       </Card>
     </Layout>

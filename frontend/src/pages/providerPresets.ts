@@ -69,6 +69,12 @@ export function findProvider(id: string): ProviderPreset | undefined {
 /** The extractors Socrata can use to read a PDF. */
 export const EXTRACTORS = [
   {
+    id: "pymupdf",
+    label: "Built-in PDF text",
+    description: "Fast, offline and no model downloads. For PDFs with selectable text, not scanned books.",
+    needsModelPath: false,
+  },
+  {
     id: "docling",
     label: "Docling",
     description:
@@ -89,15 +95,17 @@ export function findExtractor(id: string) {
 }
 
 /** The inference runners the backend can use. */
-export const DEVICES = [
-  { id: "auto", label: "Automatic", description: "Use the GPU when there is one" },
-  { id: "cpu", label: "CPU", description: "Always on the processor" },
-  { id: "cuda", label: "CUDA", description: "NVIDIA GPU through PyTorch" },
-  { id: "vulkan", label: "Vulkan", description: "Any GPU through llama.cpp" },
-];
+export function devicesFor(extractor?: string) {
+  const mineru = extractor === "mineru";
+  return [
+    { id: "auto", label: "Automatic", description: mineru ? "MinerU selects its own ONNX device independently of Docling’s torch installation." : "Prefer CUDA when available." },
+    { id: "cpu", label: "CPU", description: "Always on the processor" },
+    { id: "cuda", label: mineru ? "GPU" : "CUDA", description: mineru ? "Request GPU acceleration from MinerU’s ONNX runtime." : "NVIDIA GPU through PyTorch" },
+  ];
+}
 
 export const MINERU_TIERS = [
-  { id: "flash", label: "Flash" },
+  { id: "flash", label: "Flash · fastest, smallest download" },
   { id: "basic", label: "Basic" },
   { id: "standard", label: "Standard" },
   { id: "advanced", label: "Advanced" },

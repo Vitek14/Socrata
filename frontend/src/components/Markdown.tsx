@@ -26,7 +26,7 @@ export function Markdown({
   const source = (children ?? "")
     .replace(
       /<!--\s*formula-not-decoded\s*-->/g,
-      '<span class="formula-missing">formula not decoded</span>',
+      '`formula not decoded`',
     )
     .replace(/<!--[\s\S]*?-->/g, "");
 
@@ -66,6 +66,7 @@ export function Markdown({
             </blockquote>
           ),
           code: ({ className: codeClass, children: content }) => {
+            if (content === "formula not decoded") return <span className="formula-missing">{content}</span>;
             const isBlock = codeClass?.startsWith("language-");
             if (isBlock) {
               return (
@@ -104,14 +105,14 @@ export function Markdown({
               {content}
             </a>
           ),
-          img: ({ src, alt }) => (
+          img: ({ src, alt }) => typeof src === "string" && src.startsWith("/media/") ? (
             <img
               // Whatever the backend serves has to be asked of the backend.
               src={typeof src === "string" ? assetUrl(src) : src}
               alt={alt ?? ""}
               className="mb-3 max-w-full rounded-md"
             />
-          ),
+          ) : <span>{alt}</span>,
           hr: () => <hr className="my-5 border-border" />,
         }}
       >

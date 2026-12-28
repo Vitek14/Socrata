@@ -83,7 +83,7 @@ def main() -> int:
 
             # --- plan ---------------------------------------------------
             response = client.post(
-                f"/api/projects/{project_id}/plan", json={"chunk_size": "medium"}
+                f"/api/projects/{project_id}/plan", json={"chunk_size": "medium", "local": False}
             )
             check("plan endpoint 200", response.status_code == 200, response.text[:300])
             plan = response.json()

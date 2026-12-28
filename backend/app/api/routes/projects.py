@@ -14,17 +14,19 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Request,
     UploadFile,
     status,
 )
 from fastapi.responses import FileResponse
 from sqlalchemy import text
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.core.config import settings
 from app.core.db import engine, get_db
 from app.crud import projects as crud
 from app.models import Chapter, KnowledgeGap, Project
+from app.services import extraction, mineru, topics
 from app.services import settings as settings_service
 from app.schemas import (
     GapCreate,
@@ -35,6 +37,7 @@ from app.schemas import (
     PlanSessionOut,
     ProjectBrief,
     ProjectDetail,
+    TopicRequest,
 )
 from app.services import planner
 
@@ -88,12 +91,14 @@ def _gap_out(gap: KnowledgeGap, chapter_titles: dict[int, str]) -> KnowledgeGapO
 
 @router.post("", response_model=ProjectBrief, status_code=status.HTTP_201_CREATED)
 async def create_project(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
     extractor: str | None = Form(default=None),
     device: str | None = Form(default=None),
     model_path: str | None = Form(default=None),
+    mineru_tier: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> ProjectBrief:
     """Upload a PDF and start parsing it in the background.
@@ -108,7 +113,11 @@ async def create_project(
             status_code=415, detail=f"Unsupported file type '{suffix}'. Only PDF is supported."
         )
 
-    payload = await file.read()
+    if (extractor and extractor not in extraction.EXTRACTORS) or (mineru_tier and mineru_tier not in mineru.TIERS):
+        raise HTTPException(status_code=422, detail="Unknown extractor or MinerU tier")
+    if device and device not in extraction.DEVICES:
+        raise HTTPException(status_code=422, detail="Unknown device")
+    payload = await file.read(MAX_UPLOAD_BYTES + 1)
     if not payload:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     if len(payload) > MAX_UPLOAD_BYTES:
@@ -121,45 +130,45 @@ async def create_project(
         db,
         title=(title or "").strip() or Path(filename).stem,
         source_filename=filename,
-        stored_filename=f"pending-{project_stored_name(filename)}",
+        stored_filename="",
     )
 
     from app.services import project_files
     from app.services.ingest import ingest_project
 
     # Keep the original in the project's own folder so it can be viewed later.
-    uploads = settings.upload_dir / f"project-{project.id}-{_safe_name(filename)}"
-    uploads.write_bytes(payload)
-    project.stored_filename = uploads.name
-    db.add(project)
-    db.commit()
+    # Keep disk names short and independent of user input (Windows path limits).
+    uploads = settings.upload_dir / f"project-{project.id}.pdf"
+    try:
+        uploads.write_bytes(payload)
+        project.stored_filename = uploads.name
+        db.commit()
+    except OSError as exc:
+        db.rollback()
+        raise HTTPException(status_code=507, detail=f"Could not save the PDF: {exc}") from exc
 
     original = project_files.store_original(project.id, uploads, filename)
 
     # Per-document extraction overrides, if the advanced panel supplied them.
-    overrides: dict[str, object] = {}
-    if extractor:
-        overrides["extractor"] = extractor
-    if device:
-        overrides["extractor_device"] = device
-    if model_path is not None:
-        overrides["extractor_model_path"] = model_path
-    if overrides:
-        settings_service.save_settings(db, overrides)
-
-    # Parsing runs in the background so the upload response returns immediately.
-    background_tasks.add_task(ingest_project, project.id, original)
+    # FastAPI reads an empty form field as None. An explicitly cleared folder
+    # in the advanced panel means 'use the cache', not 'reuse my saved path'.
+    if model_path is None and "model_path" in await request.form():
+        model_path = ""
+    options = dict(extractor=extractor, device=device, model_path=model_path, mineru_tier=mineru_tier)
+    overrides = {key: value for key, value in options.items() if value is not None}
+    background_tasks.add_task(ingest_project, project.id, original, overrides)
     db.refresh(project)
     return ProjectBrief.model_validate(project)
 
 
-def project_stored_name(filename: str) -> str:
-    return _safe_name(filename)
-
-
-def _safe_name(filename: str) -> str:
-    safe = Path(filename).name.replace(" ", "_")
-    return "".join(ch for ch in safe if ch.isalnum() or ch in "._-") or "document.pdf"
+@router.post("/topic", response_model=ProjectBrief, status_code=201)
+def create_topic(payload: TopicRequest, db: Session = Depends(get_db)) -> ProjectBrief:
+    try:
+        return ProjectBrief.model_validate(topics.create_topic(db, payload))
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Topic generation failed")
+        raise HTTPException(status_code=502, detail=f"Could not create lessons: {exc}") from exc
 
 
 @router.get("", response_model=list[ProjectBrief])
@@ -208,6 +217,10 @@ def get_project(project_id: int, db: Session = Depends(get_db)) -> ProjectDetail
         id=project.id or 0,
         title=project.title,
         source_filename=project.source_filename,
+        source_kind=project.source_kind,
+        parser=(project.parsed_content or {}).get("parser", ""),
+        extraction_warning=(project.parsed_content or {}).get("warning", ""),
+        topic=(project.parsed_content or {}).get("topic", ""),
         status=project.status,
         error=project.error,
         page_count=project.page_count,
@@ -244,25 +257,11 @@ def get_project(project_id: int, db: Session = Depends(get_db)) -> ProjectDetail
 )
 def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
     project = _project_or_404(db, project_id)
-    media_dir = settings.media_root / str(project_id)
-    if media_dir.exists():
-        shutil.rmtree(media_dir, ignore_errors=True)
-
-    from app.services import project_files
-
-    project_folder = project_files.project_dir(project_id)
-    if project_folder.exists():
-        shutil.rmtree(project_folder, ignore_errors=True)
-
-    upload = settings.upload_dir / project.stored_filename
-    if upload.exists():
-        upload.unlink(missing_ok=True)
-
-    # The child rows have to go first: they point at the project.  The
-    # deletes are issued in dependency order on their own connection, because
-    # the ORM's unit of work sorts them by table and the foreign keys
-    # cross-reference.
-    from sqlalchemy import text
+    stored_filename = project.stored_filename
+    if stored_filename:
+        images = [Path(i.path).name for i in crud.list_images(db, project_id)]
+    # Delete in foreign-key order and commit before touching files. Topic
+    # projects do not own any upload or project directories.
 
     statements = [
         "DELETE FROM socratic_messages WHERE session_id IN "
@@ -276,9 +275,21 @@ def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
         "DELETE FROM projects WHERE id = :pid",
     ]
 
-    with engine.begin() as connection:
-        for statement in statements:
-            connection.execute(text(statement), {"pid": project_id})
+    for statement in statements:
+        db.execute(text(statement), {"pid": project_id})
+    db.commit()
+    if stored_filename:
+        from app.services import project_files
+
+        # A custom projects folder may have changed since upload. Never wipe a
+        # directory in it just because its name happens to be the project ID.
+        try:
+            upload = settings.upload_dir / Path(stored_filename).name
+            project_files.remove_copies(project_id, upload, images)
+            upload.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not clean up project %s files", project_id, exc_info=True)
+        shutil.rmtree(settings.media_root / str(project_id), ignore_errors=True)
 
     try:
         from app.services import vectorstore
@@ -294,8 +305,12 @@ def download_original(project_id: int, db: Session = Depends(get_db)) -> FileRes
     project = _project_or_404(db, project_id)
     from app.services import project_files
 
-    original = project_files.project_dir(project_id) / "document.pdf"
-    if not original.exists():
+    if project.source_kind == "topic":
+        raise HTTPException(status_code=404, detail="A topic has no source PDF.")
+    original = settings.upload_dir / Path(project.stored_filename).name
+    if not original.is_file():
+        original = project_files.project_dir(project_id) / "document.pdf"
+    if not original.is_file():
         raise HTTPException(
             status_code=404,
             detail="The original document is no longer on disk.",
@@ -313,6 +328,8 @@ def download_text(project_id: int, db: Session = Depends(get_db)) -> FileRespons
     project = _project_or_404(db, project_id)
     from app.services import project_files
 
+    if project.source_kind == "topic":
+        raise HTTPException(status_code=404, detail="A topic has no extracted PDF text.")
     extracted = project_files.project_text_dir(project_id) / "document.md"
     if not extracted.exists():
         raise HTTPException(
@@ -328,7 +345,7 @@ def download_text(project_id: int, db: Session = Depends(get_db)) -> FileRespons
 @router.post("/{project_id}/reindex")
 def reindex_project(project_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Rebuild the vector index for a project."""
-    project = _project_or_404(db, project_id)
+    _project_or_404(db, project_id)
     chapters = crud.list_chapters(db, project_id)
     if not chapters:
         raise HTTPException(status_code=409, detail="Project has no parsed chapters")
@@ -384,6 +401,8 @@ def generate_plan(
 ) -> PlanOut:
     """Generate a learning plan from the document outline (no chapter text sent)."""
     project = _project_or_404(db, project_id)
+    if project.source_kind == "topic":
+        raise HTTPException(status_code=409, detail="A topic has its own lesson plan.")
     if project.status != "ready":
         raise HTTPException(
             status_code=409,
@@ -401,6 +420,7 @@ def generate_plan(
             chapters,
             chunk_size=payload.chunk_size,
             pace=payload.pace,
+            local=payload.local,
         )
     except Exception as exc:
         logger.exception("Plan generation failed")

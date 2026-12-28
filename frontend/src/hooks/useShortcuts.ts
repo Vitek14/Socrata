@@ -30,7 +30,7 @@ export function useShortcuts(shortcuts: Shortcut[], enabled = true): void {
     if (!enabled) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isTyping()) return;
+      if (isTyping() || document.querySelector('[role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"]')) return;
       // Leave browser and OS shortcuts alone.
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 

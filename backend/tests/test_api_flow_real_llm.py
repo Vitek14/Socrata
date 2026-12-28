@@ -74,7 +74,7 @@ def main() -> int:
         # --- plan ------------------------------------------------------
         t0 = time.time()
         response = client.post(
-            f"/api/projects/{project_id}/plan", json={"chunk_size": "medium"}
+            f"/api/projects/{project_id}/plan", json={"chunk_size": "medium", "local": False}
         )
         check("plan 200", response.status_code == 200, response.text[:400])
         if response.status_code != 200:

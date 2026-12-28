@@ -12,7 +12,7 @@ from sqlmodel import Session
 
 from app.core.db import get_db
 from app.crud import projects as crud
-from app.models import Chapter, PlanSession, ReadingSession, SocraticMessage
+from app.models import Chapter, PlanSession, ReadingSession
 from app.schemas import (
     ChapterOut,
     PlanSessionOut,
@@ -151,7 +151,20 @@ def _first_chapter(db: Session, chapter_ids: list[int]):
 def _reading_session_out(db: Session, session: ReadingSession) -> ReadingSessionOut:
     chapter = db.get(Chapter, session.chapter_id)
     plan_session = db.get(PlanSession, session.plan_session_id)
-    covered = _covered_objectives(db, session, plan_session)
+    # ReadingSession.chapter_id anchors notes to the first chapter. The reading
+    # and tutor both need the entire plan item, including all its figures.
+    reading = _chapter_out(chapter) if chapter else None
+    if reading and plan_session:
+        reading.learning_objectives = plan_session.objectives or reading.learning_objectives
+        if len(plan_session.chapter_ids) > 1:
+            parts = db.exec(_first_chapter(db, plan_session.chapter_ids)).all()
+            if parts:
+                reading.title = plan_session.title
+                reading.text = "\n\n".join(c.text for c in parts)
+                reading.start_page, reading.end_page = parts[0].start_page, parts[-1].end_page
+                reading.headings = [h for c in parts for h in c.headings]
+    objectives = reading.learning_objectives if reading else []
+    covered = [objectives[i] for i in socratic.covered_from_messages(db, session.id or 0, len(objectives))]
     return ReadingSessionOut(
         id=session.id or 0,
         project_id=session.project_id,
@@ -161,37 +174,10 @@ def _reading_session_out(db: Session, session: ReadingSession) -> ReadingSession
         current_turn=session.current_turn,
         summary=session.summary,
         created_at=session.created_at,
-        chapter=_chapter_out(chapter) if chapter else None,
+        chapter=reading,
         plan_session=_plan_session_out(plan_session) if plan_session else None,
         covered_objectives=covered,
     )
-
-
-def _covered_objectives(
-    db: Session, session: ReadingSession, plan_session: PlanSession | None
-) -> list[str]:
-    """Learning objectives the student already demonstrated."""
-    import json
-
-    objectives: list[str] = []
-    if plan_session is not None:
-        objectives = list(plan_session.objectives)
-    if not objectives and session.chapter_id:
-        chapter = db.get(Chapter, session.chapter_id)
-        if chapter is not None:
-            objectives = list(chapter.learning_objectives)
-
-    indexes: set[int] = set()
-    for message in crud.list_messages(db, session.id or 0):
-        if message.kind != "covered":
-            continue
-        try:
-            for value in json.loads(message.content):
-                indexes.add(int(value))
-        except (json.JSONDecodeError, TypeError, ValueError):
-            continue
-
-    return [o for index, o in enumerate(objectives) if index in indexes]
 
 
 @router.get("/project/{project_id}", response_model=list[ReadingSessionOut])
@@ -210,7 +196,7 @@ def list_messages(session_id: int, db: Session = Depends(get_db)) -> list[Socrat
     return [
         SocraticMessageOut.model_validate(m)
         for m in crud.list_messages(db, session.id or 0)
-        if m.kind in ("question", "answer", "closing")
+        if m.kind in ("question", "answer", "closing", "task", "check") and m.content
     ]
 
 
@@ -237,8 +223,8 @@ def start_socratic(
 ):
     """Open the dialogue: stream the first probing question over SSE."""
     session = _session_or_404(db, session_id)
-    if session.status == "completed":
-        raise HTTPException(status_code=409, detail="Dialogue already completed")
+    if session.status == "completed" or session.current_turn > 0:
+        raise HTTPException(status_code=409, detail="Dialogue already started. Reload to resume it.")
 
     chapter = db.get(Chapter, session.chapter_id)
     if chapter is None:
@@ -250,7 +236,8 @@ def start_socratic(
     max_turns = payload.max_turns if payload else None
 
     state = socratic.build_state(
-        db, session, chapter, objectives, max_turns, session_text=session_text
+        db, session, chapter, objectives, max_turns, session_text=session_text,
+        chapter_ids=plan_session.chapter_ids if plan_session else None,
     )
     return _stream_dialogue(db, session, chapter, state, user_message=None)
 
@@ -274,7 +261,8 @@ def reply_socratic(
     objectives = plan_session.objectives if plan_session else []
     session_text = plan_session.text if plan_session else ""
     state = socratic.build_state(
-        db, session, chapter, objectives, None, session_text=session_text
+        db, session, chapter, objectives, None, session_text=session_text,
+        chapter_ids=plan_session.chapter_ids if plan_session else None,
     )
     return _stream_dialogue(db, session, chapter, state, user_message=payload.content)
 
@@ -295,14 +283,17 @@ def _stream_dialogue(
     from app.core.db import engine
     from sqlmodel import Session as SQLModelSession
 
+    item = db.get(PlanSession, session.plan_session_id)
+    if item and len(item.chapter_ids) > 1:
+        state.reading_title = item.title
+        state.reading_end_page = item.page_end
+
     def generator():
-        buffer = ""
         try:
             yield _sse("meta", {"turn": state.turn, "max_turns": state.max_turns})
 
             stream, result = socratic.stream_turn(state, chapter, user_message)
             for delta in stream:
-                buffer += delta
                 yield _sse("delta", {"text": delta})
 
             with SQLModelSession(engine) as write_db:
@@ -310,6 +301,9 @@ def _stream_dialogue(
                 fresh_chapter = write_db.get(Chapter, chapter.id or 0)
                 if fresh is None or fresh_chapter is None:
                     yield _sse("error", {"detail": "Session disappeared"})
+                    return
+                if fresh.current_turn != state.turn or fresh.status == "completed":
+                    yield _sse("error", {"detail": "This session changed. Reload to continue."})
                     return
                 gaps = socratic.persist_turn(
                     write_db,
@@ -377,7 +371,10 @@ def _stream_dialogue(
 def complete_session(session_id: int, db: Session = Depends(get_db)) -> ReadingSessionOut:
     """Mark a session complete without a dialogue (user skipped)."""
     session = _session_or_404(db, session_id)
+    from datetime import UTC, datetime
+
     session.status = "completed"
+    session.completed_at = session.completed_at or datetime.now(UTC)
     db.add(session)
     db.commit()
     db.refresh(session)

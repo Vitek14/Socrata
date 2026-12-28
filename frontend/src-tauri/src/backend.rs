@@ -9,13 +9,8 @@
 // If neither is there, the user is told to point Socrata at a backend they
 // started themselves.
 //
-// Where the backend may write matters.  The compiled binary is read from
-// the installer's folder, and that folder is read-only most of the time:
-// an AppImage mounts itself read-only under /tmp, and on Windows the
-// installer puts the app in Program Files.  So the database, the uploads
-// and the extraction libraries all live in the per-user data folder, and
-// the backend's output is written to a log file there — the app is built
-// without a console on Windows, so nothing else would ever see it.
+// New writable installations keep data beside the desktop executable.
+// Preserve older per-user databases and avoid transient AppImage mounts.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
@@ -39,8 +34,8 @@ const SIDECAR_NAME: &str = "socrata-backend.exe";
 #[cfg(not(target_os = "windows"))]
 const SIDECAR_NAME: &str = "socrata-backend";
 
-/// The port the backend listens on.
-pub const BACKEND_PORT: u16 = 8765;
+/// Leave 8765 free for AnkiConnect, which runs alongside Socrata.
+pub const BACKEND_PORT: u16 = 18765;
 
 /// How often the port is checked while the backend starts.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -147,22 +142,83 @@ pub fn backend_url() -> String {
     format!("http://127.0.0.1:{BACKEND_PORT}")
 }
 
-/// The folder the backend may write to.
-///
-/// Tauri resolves the per-user data folder from the app's identifier:
-/// `%LOCALAPPDATA%\app.socrata.study` on Windows,
-/// `~/.local/share/app.socrata.study` on Linux.  A temporary folder is the
-/// last resort, so a locked-down machine still gets a running app.
-fn data_dir(app: &tauri::AppHandle) -> PathBuf {
-    if let Ok(directory) = app.path().app_local_data_dir() {
-        if fs::create_dir_all(&directory).is_ok() {
-            return directory;
+/// An AppImage runs from a transient mount, not the directory the user chose.
+fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let user = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let executable = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .or_else(|| std::env::current_exe().ok());
+    let portable = executable
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|p| p.join("SocrataData"));
+    let configured = std::env::var_os("SOCRATA_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    select_data_dir(portable, user, configured)
+}
+
+fn select_data_dir(
+    portable: Option<PathBuf>,
+    user: PathBuf,
+    configured: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let writable = |dir: &Path| {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(dir)?;
+        let probe = dir.join(format!(".write-test-{}", std::process::id()));
+        drop(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)?,
+        );
+        fs::remove_file(probe)
+    };
+    let require = |dir: PathBuf| {
+        writable(&dir)
+            .map_err(|err| format!("Cannot write to {}: {err}", dir.display()))
+            .map(|_| dir)
+    };
+    if let Some(path) = configured {
+        return require(path);
+    }
+    if let Some(dir) = portable {
+        // Never silently switch to an empty library on upgrade or permission loss.
+        if dir.join("socrata.db").is_file() {
+            return require(dir);
+        }
+        if !user.join("socrata.db").is_file() && writable(&dir).is_ok() {
+            return Ok(dir);
         }
     }
+    require(user)
+}
 
-    let fallback = std::env::temp_dir().join("socrata");
-    let _ = fs::create_dir_all(&fallback);
-    fallback
+#[test]
+fn portable_and_upgrade_paths() {
+    let root = std::env::temp_dir().join(format!("socrata-path-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let local = root.join("SocrataData");
+    let old = root.join("profile");
+    let select = || select_data_dir(Some(local.clone()), old.clone(), None).unwrap();
+    assert_eq!(select(), local);
+    fs::remove_dir(&local).unwrap();
+    fs::write(&local, "blocked").unwrap();
+    assert_eq!(select(), old);
+    fs::remove_file(&local).unwrap();
+    fs::write(old.join("socrata.db"), "existing").unwrap();
+    assert_eq!(select(), old);
+    fs::create_dir(&local).unwrap();
+    fs::write(local.join("socrata.db"), "portable").unwrap();
+    assert_eq!(select(), local);
+    fs::remove_dir_all(root).unwrap();
 }
 
 /// The folder holding the bundled backend.
@@ -261,7 +317,10 @@ pub fn start(app: &tauri::AppHandle) {
         .stopping
         .store(false, std::sync::atomic::Ordering::Relaxed);
 
-    let data = data_dir(app);
+    let data = match data_dir(app) {
+        Ok(data) => data,
+        Err(error) => return fail(&backend, error),
+    };
 
     // The extraction libraries are not placed here: the backend decides
     // where they go, because the user may have chosen another drive for
@@ -367,9 +426,28 @@ pub fn start(app: &tauri::AppHandle) {
         None => (Stdio::null(), Stdio::null()),
     };
 
+    // Set caches before importing any model library: some resolve paths at import time.
+    if data.ends_with("SocrataData") {
+        for (key, folder) in [
+            ("HF_HOME", "huggingface"),
+            ("TORCH_HOME", "torch"),
+            ("SOCRATA_MODEL_DIR", ""),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            if std::env::var_os(key).is_none() {
+                command.env(key, data.join("models").join(folder));
+            }
+        }
+    }
     command
         .env("SOCRATA_PORT", BACKEND_PORT.to_string())
         .env("SOCRATA_HOST", "127.0.0.1")
+        // Web pages on unrelated origins must not read the library or send
+        // JSON requests to AnkiConnect through the desktop backend.
+        .env(
+            "CORS_ORIGINS",
+            "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173",
+        )
         .env("SOCRATA_DATA_DIR", &data)
         .env("PYTHONUNBUFFERED", "1")
         .stdout(stdout)
@@ -456,8 +534,7 @@ fn describe_exit(status: ExitStatus) -> String {
              Its last words are in the log below — a missing or unwritable \
              folder is the usual cause."
         ),
-        None => "The backend was ended by the system as soon as it started."
-            .to_string(),
+        None => "The backend was ended by the system as soon as it started.".to_string(),
     }
 }
 
@@ -496,10 +573,7 @@ fn tail(path: &str, bytes: u64) -> String {
     if length > bytes {
         use std::io::Seek as _;
         let mut file = reader.into_inner();
-        if file
-            .seek(std::io::SeekFrom::Start(length - bytes))
-            .is_err()
-        {
+        if file.seek(std::io::SeekFrom::Start(length - bytes)).is_err() {
             return String::new();
         }
         reader = std::io::BufReader::new(file);

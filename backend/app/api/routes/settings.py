@@ -15,12 +15,12 @@ from app.schemas import SettingsOut, SettingsUpdate
 from app.services import llm_client
 from app.services import providers
 from app.services import settings as settings_service
-from app.services import extraction as extraction_service
+from app.services import mineru
 from app.services import hardware
 from app.services import network
 from app.services import extractor_info
 from app.services import runtime
-from app.services.extraction import detect_devices, mineru_available
+from app.services.extraction import EXTRACTORS, detect_devices
 from app.services.model_manager import list_local_models, unload_local_model
 
 logger = logging.getLogger(__name__)
@@ -92,11 +92,13 @@ def _to_out(row) -> SettingsOut:
         retrieval_top_k=row.retrieval_top_k,
         extractor=row.extractor,
         extractor_model_path=row.extractor_model_path,
+        mineru_model_path=row.mineru_model_path,
         extractor_device=row.extractor_device,
         mineru_tier=row.mineru_tier,
         mineru_local=row.mineru_local,
         formula_enrichment=row.formula_enrichment,
         socratic_language=row.socratic_language,
+        context_chars=row.context_chars or env_settings.socratic_context_chars,
         projects_dir=row.projects_dir,
         documents_dir=row.documents_dir,
         updated_at=row.updated_at,
@@ -126,10 +128,10 @@ def capabilities(db: Session = Depends(get_db)) -> dict[str, object]:
     # The model folder is a setting the user saves, not only an .env entry;
     # reading it from the environment is why a chosen folder was ignored.
     row = settings_service.get_settings_row(db)
-    model_path = row.extractor_model_path or env_settings.extractor_model_path
+    model_path = row.mineru_model_path if row.extractor == "mineru" else row.extractor_model_path
 
-    mineru_python = env_settings.mineru_python or extraction_service.default_mineru_python()
-    mineru_ok = mineru_available(mineru_python)
+    mineru_python = mineru.interpreter()
+    mineru_ok, detail = mineru.probe(mineru_python)
     return {
         "devices": devices.as_dict(),
         "gpus": gpus.as_dict(),
@@ -137,32 +139,33 @@ def capabilities(db: Session = Depends(get_db)) -> dict[str, object]:
         "model_path": model_path,
         "mineru_available": mineru_ok,
         "mineru_python": mineru_python,
-        "mineru_detail": (
-            "MinerU's environment was found."
-            if mineru_ok
-            else (
-                "MinerU is not set up here. Point MINERU_PYTHON in the .env "
-                "at the python.exe of its own environment to use it; "
-                "Docling is used otherwise."
-                if not mineru_python
-                else (
-                    f"MinerU's Python was not found at {mineru_python}. It "
-                    "runs outside the backend, so it only works when the "
-                    "backend runs natively."
-                )
-            )
-        ),
-        "extractors": ["docling", "mineru"],
-        "default_extractor": "docling",
+        "mineru_detail": detail,
+        "extractors": list(EXTRACTORS),
+        "default_extractor": row.extractor,
+        "extractor_device": row.extractor_device,
+        "mineru_tier": row.mineru_tier,
         "extractor_info": [
             info.as_dict()
-            for info in extractor_info.all_extractors(model_path, mineru_python)
+            for info in extractor_info.all_extractors(row.extractor_model_path, mineru_python, row.mineru_model_path)
         ],
         "storage_dir": str(env_settings.storage_dir),
         "library_dir": str(runtime.library_dir()),
         "backend_url": str(env_settings.backend_public_url),
         "api_version": API_VERSION,
     }
+
+
+@router.post("/mineru/install")
+def install_mineru() -> dict[str, str]:
+    try:
+        return {"detail": mineru.install()}
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/mineru/progress")
+def mineru_progress() -> dict[str, object]:
+    return mineru.progress()
 
 
 @router.get("/runtime")
@@ -186,6 +189,8 @@ def runtime_location(payload: dict) -> dict[str, object]:
     They are several gigabytes, so they do not have to live on the drive
     the app is installed on.
     """
+    if mineru.progress()["active"] or runtime.progress()["active"]:
+        raise HTTPException(status_code=409, detail="Wait for installation to finish before changing the library folder.")
     try:
         location = runtime.set_location(str(payload.get("path") or ""))
     except ValueError as error:
@@ -262,7 +267,8 @@ def discover_models(payload: dict, db: Session = Depends(get_db)) -> dict[str, o
     config = settings_service.effective_config(db)
     provider = str(payload.get("provider") or config.provider)
     base_url = str(payload.get("base_url") or config.base_url)
-    api_key = str(payload.get("api_key") or config.api_key)
+    same = (provider, base_url) == (config.provider, config.base_url)
+    api_key = str(payload.get("api_key") or (config.api_key if same else ""))
 
     result = providers.discover_models(provider, base_url, api_key)
     return {
@@ -279,32 +285,15 @@ def test_connection(payload: dict, db: Session = Depends(get_db)) -> dict[str, o
     config = settings_service.effective_config(db)
     provider = str(payload.get("provider") or config.provider)
     base_url = str(payload.get("base_url") or config.base_url)
-    api_key = str(payload.get("api_key") or config.api_key)
     model = str(payload.get("model") or config.model)
 
     if provider == "ollama_cloud":
         # The hosted service speaks the OpenAI-compatible API at /v1.
         base_url = providers.PROVIDER_BASE_URLS["ollama_cloud"]
 
-    # Use the values under test rather than the stored ones.
-    from app.services import settings as settings_module
-
-    original = settings_module.effective_config
-    settings_module.effective_config = lambda _db: settings_module.LlmConfig(
-        provider=provider,
-        base_url=base_url,
-        api_key=api_key,
-        model=model,
-        model_override=bool(payload.get("model_override")),
-    )
-    llm_client.reset_client()
-    try:
-        result = providers.test_connection(provider, base_url, model, api_key)
-    finally:
-        settings_module.effective_config = original
-        llm_client.reset_client()
-
-    return result
+    same = (provider, base_url) == (config.provider, config.base_url)
+    api_key = str(payload.get("api_key") or (config.api_key if same else ""))
+    return providers.test_connection(provider, base_url, model, api_key)
 
 
 @router.get("/browse")
@@ -392,7 +381,7 @@ def download_extractor_models(
 
     if not model_path:
         row = settings_service.get_settings_row(db)
-        model_path = row.extractor_model_path or env_settings.extractor_model_path
+        model_path = row.extractor_model_path
 
     target = Path(model_path).expanduser() if model_path else extractor_info.docling_cache_dir()
     try:
@@ -438,7 +427,7 @@ def download_extractor_models(
         "path": str(target),
         "detail": (
             f"The layout and table models are in {target}. "
-            "Restart Socrata so the extractor picks them up."
+            "They will be used on the next parse."
         ),
     }
 

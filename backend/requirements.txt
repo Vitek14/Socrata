@@ -2,6 +2,8 @@
 # backtracking through dozens of docling-core releases during a Docker build.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
+# Standalone installer for the optional, isolated MinerU environment.
+uv==0.12.15
 pydantic==2.14.4
 pydantic-settings==2.16.3
 sqlmodel==0.0.22

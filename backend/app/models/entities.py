@@ -39,6 +39,10 @@ class Project(TimestampMixin, table=True):
     outline: list[dict[str, Any]] = Field(default_factory=list, sa_column=_json_column())
 
     @property
+    def source_kind(self) -> str:
+        return "pdf" if self.source_filename else "topic"
+
+    @property
     def media_dir(self) -> str:
         return f"{self.id}"
 

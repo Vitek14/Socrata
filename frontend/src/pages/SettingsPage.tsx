@@ -6,6 +6,9 @@ import { Layout, ErrorNote, Spinner, StatusBadge } from "@/components/Layout";
 import { AppearanceControls } from "@/components/AppearanceControls";
 import { FolderPicker } from "@/components/FolderPicker";
 import { RuntimeLibraries } from "@/components/RuntimeLibraries";
+import { MineruSetup } from "@/components/MineruSetup";
+import { Introduction } from "@/components/Introduction";
+import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,7 +21,7 @@ import {
   isDesktop,
 } from "@/lib/desktop";
 import {
-  DEVICES,
+  devicesFor,
   EXTRACTORS,
   LANGUAGES,
   MINERU_TIERS,
@@ -72,11 +75,10 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (settings.data) {
-      setDraft({});
-      setApiKey("");
+      // Downloading weights also refreshes this query. Keep unrelated edits.
       setModelOverride(settings.data.model_override);
     }
-  }, [settings.data]);
+  }, [settings.data?.model_override]);
 
   const save = useMutation({
     mutationFn: () =>
@@ -88,7 +90,10 @@ export function SettingsPage() {
     onSuccess: async () => {
       setDraft({});
       setApiKey("");
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["capabilities"] }),
+      ]);
     },
   });
 
@@ -168,9 +173,18 @@ export function SettingsPage() {
     draft[key] !== undefined ? (draft[key] as NonNullable<SettingsUpdate[K]>) : fallback;
 
   const current = settings.data;
+  const location = useLocation();
+  useEffect(() => {
+    if (!current || location.hash !== "#provider") return;
+    const field = document.getElementById("provider");
+    field?.scrollIntoView({ block: "center" });
+    field?.focus();
+  }, [location.key, Boolean(current)]);
   const provider = findProvider(value("provider", current?.provider ?? "llamacpp"));
   const extractor = findExtractor(value("extractor", current?.extractor ?? "docling"));
   const devices = capabilities.data?.devices;
+  const runners = devicesFor(extractor?.id);
+  const pathKey = extractor?.id === "mineru" ? "mineru_model_path" : "extractor_model_path";
 
   const canDiscover = provider?.discoverable ?? false;
   const dirty =
@@ -201,14 +215,15 @@ export function SettingsPage() {
       title="Settings"
       back={{ to: "/", label: "All projects" }}
       subtitle="Choose the model that questions you, and how Socrata reads your documents."
-      actions={
+      actions={<>
+        <Introduction replay />
         <Button
           onClick={() => save.mutate()}
           disabled={save.isPending || !dirty}
         >
           {save.isPending ? "Saving…" : "Save changes"}
         </Button>
-      }
+      </>}
     >
       {save.isError ? <ErrorNote>{(save.error as Error).message}</ErrorNote> : null}
       {save.isSuccess && !save.isPending ? (
@@ -244,6 +259,7 @@ export function SettingsPage() {
                   value={value("provider", current.provider)}
                   onChange={(event) => {
                     const chosen = findProvider(event.target.value);
+                    setApiKey("");
                     setDraft((previous) => ({
                       ...previous,
                       provider: event.target.value,
@@ -272,12 +288,10 @@ export function SettingsPage() {
                 <Input
                   id="base-url"
                   value={value("base_url", current.base_url)}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      base_url: event.target.value,
-                    }))
-                  }
+                  onChange={(event) => {
+                    setApiKey("");
+                    setDraft((previous) => ({ ...previous, base_url: event.target.value }));
+                  }}
                   placeholder="http://127.0.0.1:9931/v1"
                 />
                 <p className="text-xs text-muted-foreground">
@@ -296,7 +310,9 @@ export function SettingsPage() {
                   value={apiKey}
                   onChange={(event) => setApiKey(event.target.value)}
                   placeholder={
-                    current.api_key_set ? "•••••••• (saved, leave blank to keep)" : "not set"
+                    current.api_key_set && current.provider === value("provider", current.provider)
+                      && current.base_url === value("base_url", current.base_url)
+                      ? "•••••••• (saved, leave blank to keep)" : "not set"
                   }
                 />
                 <p className="text-xs text-muted-foreground">
@@ -432,26 +448,28 @@ export function SettingsPage() {
                   ))}
                 </select>
                 <p className="text-xs text-muted-foreground">
-                  {extractor?.description ??
-                    "Docling is the default."}{" "}
+                  {extractor?.description ?? "Docling is the default."}{" "}
                   <span className="font-medium">
                     Currently: {current.extractor}
                   </span>
                 </p>
               </div>
 
+              {extractor?.needsModelPath && <>
               <FolderPicker
                 id="model-path"
-                label="Model directory"
-                value={value("extractor_model_path", current.extractor_model_path)}
+                label={`${extractor.label} model directory`}
+                value={value(pathKey, current[pathKey] ?? "")}
                 onChange={(path) =>
                   setDraft((previous) => ({
                     ...previous,
-                    extractor_model_path: path,
+                    [pathKey]: path,
                   }))
                 }
                 placeholder="Leave empty to use the library's own cache"
-                hint="Where Download models puts the weights, and where the extractor looks for them. Save the settings before downloading."
+                hint={extractor.id === "mineru"
+                  ? "MinerU downloads models here on first use. This folder is separate from Docling’s."
+                  : "Where Download models puts the weights, and where Docling looks for them."}
               />
 
               <div className="space-y-1.5">
@@ -460,7 +478,7 @@ export function SettingsPage() {
                 </label>
                 <select
                   id="device"
-                  value={value("extractor_device", current.extractor_device)}
+                  value={value("extractor_device", current.extractor_device === "vulkan" ? "auto" : current.extractor_device)}
                   onChange={(event) =>
                     setDraft((previous) => ({
                       ...previous,
@@ -469,19 +487,20 @@ export function SettingsPage() {
                   }
                   className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                 >
-                  {DEVICES.map((option) => (
+                  {runners.map((option) => (
                     <option key={option.id} value={option.id}>
                       {option.label}
                     </option>
                   ))}
                 </select>
                 <p className="text-xs text-muted-foreground">
-                  {DEVICES.find((option) => option.id === value("extractor_device", current.extractor_device))
+                  {runners.find((option) => option.id === value("extractor_device", current.extractor_device))
                     ?.description}
                 </p>
               </div>
 
-              <label className="flex items-start gap-3">
+              </>}
+              {extractor?.id === "docling" && <label className="flex items-start gap-3">
                 <input
                   type="checkbox"
                   className="mt-1"
@@ -505,14 +524,14 @@ export function SettingsPage() {
                     parsed from now on.
                   </span>
                 </span>
-              </label>
+              </label>}
 
               {devices ? (
                 <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
                   <p className="font-medium">This machine</p>
                   <ul className="mt-1 space-y-0.5 text-muted-foreground">
                     <li>
-                      Available runners:{" "}
+                      Docling runners:{" "}
                       {devices.available.join(", ") || "none detected"}
                     </li>
                     <li>
@@ -521,12 +540,11 @@ export function SettingsPage() {
                         ? `yes — ${devices.cuda_devices.join(", ") || "device present"}`
                         : "no"}
                     </li>
-                    {!devices.cuda_available && capabilities.data?.cuda_note ? (
+                    {extractor?.id === "docling" && !devices.cuda_available && capabilities.data?.cuda_note ? (
                       <li className="text-muted-foreground/80">
                         {capabilities.data.cuda_note}
                       </li>
                     ) : null}
-                    <li>Vulkan: {devices.vulkan_available ? "yes" : "no"}</li>
                     {capabilities.data?.gpus ? (
                       <li>
                         Graphics:{" "}
@@ -539,20 +557,14 @@ export function SettingsPage() {
                     ) : null}
                     <li>
                       MinerU:{" "}
-                      {capabilities.data?.mineru_available
-                        ? "available"
-                        : "not reachable from here"}
+                      {capabilities.data?.mineru_available ? "available" : "see setup below"}
                     </li>
-                    {capabilities.data?.mineru_detail ? (
-                      <li className="text-muted-foreground/80">
-                        {capabilities.data.mineru_detail}
-                      </li>
-                    ) : null}
+
                   </ul>
                 </div>
               ) : null}
 
-              {current.extractor === "mineru" ? (
+              {extractor?.id === "mineru" ? (
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="mineru-tier">
                     MinerU tier
@@ -595,7 +607,7 @@ export function SettingsPage() {
                         }
                       >
                         {info.models_present
-                          ? "Models ready"
+                          ? "Model files found"
                           : info.installed
                             ? "Not downloaded"
                             : "Not installed"}
@@ -605,8 +617,11 @@ export function SettingsPage() {
                       {info.model_path || info.cache_dir}
                     </p>
                     {info.detail ? (
-                      <p className="mt-1 text-muted-foreground">{info.detail}</p>
+                      <p className="mt-1 break-words text-muted-foreground">{info.detail}</p>
                     ) : null}
+                    {info.extractor === "mineru" && (
+                      <div className="mt-3"><MineruSetup installed={info.installed} /></div>
+                    )}
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       {!info.models_present && info.extractor === "docling" ? (
                         <Button
@@ -638,9 +653,7 @@ export function SettingsPage() {
                         Model weights
                       </a>
                     </div>
-                    <p className="mt-1 text-muted-foreground">
-                      <code className="font-mono">{info.install}</code>
-                    </p>
+                    {info.extractor === "mineru" && <p className="mt-1 text-muted-foreground">Managed version: {info.install.split("==").pop()}</p>}
                   </div>
                 ))}
                 {downloadModels.isSuccess ? (
@@ -651,9 +664,8 @@ export function SettingsPage() {
                     {(downloadModels.error as Error).message}
                   </p>
                 ) : null}
-                <p className="text-muted-foreground">
-                  Use <strong>Model directory</strong> above to point an
-                  extractor at models you already have.
+                <p className="text-xs text-muted-foreground">
+                  Select an extractor above to change its model directory.
                 </p>
               </div>
             </CardContent>
@@ -724,6 +736,22 @@ export function SettingsPage() {
                   settings to apply it.
                 </p>
               </div>
+              <label className="block text-sm font-medium" htmlFor="context-chars">
+                Reading material per turn
+              </label>
+              <select id="context-chars" className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={value("context_chars", current.context_chars ?? 4200)}
+                onChange={event => setDraft(previous => ({ ...previous, context_chars: Number(event.target.value) }))}>
+                <option value={2000}>Economy · 2,000 characters</option>
+                <option value={4200}>Balanced · 4,200 characters</option>
+                <option value={12000}>Detailed · 12,000 characters</option>
+                {current.context_chars && ![2000, 4200, 12000].includes(current.context_chars) && (
+                  <option value={current.context_chars}>Custom · {current.context_chars} characters</option>
+                )}
+              </select>
+              <p className="text-xs text-muted-foreground">
+                A smaller limit uses fewer input tokens but may omit details. This caps source excerpts, not your answer or the tutor’s instructions.
+              </p>
             </CardContent>
           </Card>
 

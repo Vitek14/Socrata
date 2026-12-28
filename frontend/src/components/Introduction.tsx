@@ -1,125 +1,85 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { api } from "@/api/client";
+import { desktopBackendStatus } from "@/lib/desktop";
 import { Button } from "@/components/ui/button";
+import { MineruSetup } from "@/components/MineruSetup";
 
 const STORAGE_KEY = "socrata-introduction-seen";
 
-/**
- * A short introduction, shown the first time the app is opened.
- *
- * It explains what Socrata does and where the model and the settings live,
- * then gets out of the way.  The icon area is a placeholder for the app's
- * own artwork.
- */
-export function Introduction() {
-  const [open, setOpen] = useState(false);
+function firstVisit() {
+  try { return !localStorage.getItem(STORAGE_KEY); }
+  catch { return true; }
+}
 
-  useEffect(() => {
-    try {
-      if (!window.localStorage.getItem(STORAGE_KEY)) setOpen(true);
-    } catch {
-      /* storage may be unavailable; showing it once more is harmless */
+export function Introduction({ replay = false }: { replay?: boolean }) {
+  const [open, setOpen] = useState(() => !replay && firstVisit());
+  const [modelStep, setModelStep] = useState(false);
+  const navigate = useNavigate();
+  const desktop = useQuery({ queryKey: ["desktop-backend"], queryFn: desktopBackendStatus, enabled: open });
+  const capabilities = useQuery({ queryKey: ["capabilities"], queryFn: api.getCapabilities, enabled: open });
+  const folder = desktop.data?.data_dir;
+
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    if (next) setModelStep(false);
+    else {
+      try { localStorage.setItem(STORAGE_KEY, "1"); } catch { /* private browsing */ }
     }
-  }, []);
-
-  const close = () => {
-    setOpen(false);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, "1");
-    } catch {
-      /* nothing to do */
-    }
-  };
-
-  if (!open) return null;
+  }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="socrata-intro-title"
-    >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-2xl">
-        <div className="mb-5 flex flex-col items-center text-center">
-          <img
-            src="/socrata.png"
-            alt=""
-            className="mb-4 h-20 w-20 rounded-2xl"
-          />
-
-          <h2
-            id="socrata-intro-title"
-            className="text-xl font-semibold tracking-tight"
-          >
-            Welcome to Socrata
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            A study companion that questions you instead of lecturing you.
-          </p>
-        </div>
-
-        <div className="space-y-4 text-sm">
-          <p>
-            Upload a paper or a book chapter. Socrata reads it, works out how
-            to study it, and then asks you probing questions about each part
-            to find out what you actually understood.
-          </p>
-
-          <ol className="space-y-2 text-muted-foreground">
-            <li className="flex gap-2">
-              <span className="font-medium text-foreground">1.</span>
-              <span>
-                <strong className="text-foreground">Upload</strong> a PDF. Drop
-                it on the library page, or hold Shift while dropping it to
-                choose the extraction model for that document.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-medium text-foreground">2.</span>
-              <span>
-                <strong className="text-foreground">Plan</strong> your study
-                sessions from the document&rsquo;s structure.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-medium text-foreground">3.</span>
-              <span>
-                <strong className="text-foreground">Read</strong> a chapter, then
-                answer the tutor&rsquo;s questions in your own words.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-medium text-foreground">4.</span>
-              <span>
-                <strong className="text-foreground">Review</strong> what you
-                did not get — every gap is collected for you.
-              </span>
-            </li>
-          </ol>
-
-          <div className="rounded-md border border-border bg-muted/40 p-3">
-            <p className="font-medium">Before you start</p>
-            <p className="mt-1 text-muted-foreground">
-              Socrata needs a language model. Point it at a local
-              llama.cpp or Ollama server, or use a cloud provider. Everything
-              is configured in{" "}
-              <Link
-                to="/settings"
-                onClick={close}
-                className="font-medium text-primary underline underline-offset-2"
-              >
-                Settings
-              </Link>
-              .
-            </p>
+    <Dialog.Root open={open} onOpenChange={changeOpen}>
+      {replay && <Dialog.Trigger asChild><Button variant="outline">Setup guide</Button></Dialog.Trigger>}
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(94vw,34rem)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-xl border bg-card p-6 text-sm text-card-foreground shadow-2xl">
+          <div className="flex items-center gap-3">
+            <img src="/socrata.png" alt="" className="size-12 rounded-xl" />
+            <div>
+              <p className="text-xs text-muted-foreground">Setup · {modelStep ? 2 : 1} of 2</p>
+              <Dialog.Title className="text-xl font-semibold">{modelStep ? "Connect your AI tutor" : "Welcome to Socrata"}</Dialog.Title>
+            </div>
           </div>
-        </div>
-
-        <div className="mt-6 flex justify-end">
-          <Button onClick={close}>Get started</Button>
-        </div>
-      </div>
-    </div>
+          <Dialog.Description className="text-muted-foreground">
+            {modelStep ? "A model powers Learn a topic, tutor dialogues and AI card drafts. PDF reading and local plans work without one."
+              : "Study a PDF or learn a topic from scratch. No separate Python installation is needed on desktop."}
+          </Dialog.Description>
+          {modelStep ? <>
+            <div className="space-y-2 rounded-lg border p-4">
+              <h3 className="font-semibold">Cloud · API key required</h3>
+              <p>Create a key in your OpenRouter or Ollama Cloud account. In Settings, choose the matching provider, paste the key into API key and enter a model ID from its catalogue.</p>
+              <p className="text-xs text-muted-foreground">Your key is stored in the local database. Cloud providers receive prompts and reading excerpts and may charge for use.</p>
+            </div>
+            <div className="space-y-2 rounded-lg border p-4">
+              <h3 className="font-semibold">Local · usually no key</h3>
+              <p>Start Ollama or llama.cpp with a model installed. Choose that provider, check the server address and press Retrieve models to select one.</p>
+            </div>
+            <p>Press <strong>Test connection</strong> to send a small test request, then <strong>Save changes</strong>. Return to the Library to start studying.</p>
+          </> : <>
+            {folder && <div className="rounded-lg bg-muted p-3 text-xs">
+              <p className="font-medium">Study data and default model storage</p>
+              <p className="mt-1 break-all">{folder}</p>
+            </div>}
+            <p><strong>Selectable PDF text:</strong> choose Built-in PDF text under Read with. No extraction models to install.</p>
+            <div className="space-y-2 rounded-lg border p-3">
+              <p><strong>Scans and complex pages:</strong> choose MinerU → Flash when uploading.</p>
+              {capabilities.data?.mineru_available ? <p className="text-primary">MinerU is ready.</p> : capabilities.data ? <MineruSetup /> : null}
+            </div>
+            <p><strong>Docling:</strong> in Settings → Extraction libraries, install CPU or a compatible NVIDIA CUDA build, then restart Socrata. You only need one PDF extractor.</p>
+          </>}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+            <Dialog.Close asChild><Button variant="ghost">{replay ? "Close" : "Skip setup"}</Button></Dialog.Close>
+            {modelStep ? <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setModelStep(false)}>Back</Button>
+              <Button onClick={() => { changeOpen(false); navigate("/settings#provider"); }}>Open model settings</Button>
+            </div> : <Button onClick={() => setModelStep(true)}>Next: AI tutor</Button>}
+          </div>
+          {!replay && <p className="text-xs text-muted-foreground">Reopen this anytime in Settings → Setup guide.</p>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

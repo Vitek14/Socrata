@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
 from app.models import (
@@ -23,7 +24,8 @@ def get_project(session: Session, project_id: int) -> Project | None:
 
 
 def list_projects(session: Session) -> list[Project]:
-    return list(session.exec(select(Project).order_by(Project.created_at.desc())))
+    return list(session.exec(select(Project).options(defer(Project.parsed_content), defer(Project.outline))
+                             .order_by(Project.created_at.desc())))
 
 
 def create_project(
@@ -40,8 +42,8 @@ def create_project(
         status="parsing",
     )
     session.add(project)
-    session.commit()
-    session.refresh(project)
+    # The upload route commits only after the PDF is safely on disk.
+    session.flush()
     return project
 
 
@@ -94,7 +96,7 @@ def get_latest_plan(session: Session, project_id: int) -> LearningPlan | None:
     return session.exec(
         select(LearningPlan)
         .where(LearningPlan.project_id == project_id)
-        .order_by(LearningPlan.created_at.desc())
+        .order_by(LearningPlan.id.desc())
     ).first()
 
 
@@ -111,7 +113,7 @@ def list_reading_sessions(session: Session, project_id: int) -> list[ReadingSess
         session.exec(
             select(ReadingSession)
             .where(ReadingSession.project_id == project_id)
-            .order_by(ReadingSession.created_at)
+            .order_by(ReadingSession.created_at.desc())
         )
     )
 

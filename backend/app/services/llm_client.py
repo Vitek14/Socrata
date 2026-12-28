@@ -47,8 +47,8 @@ def current_config() -> Any:
         )
 
 
-def _build_client() -> OpenAI:
-    config = current_config()
+def _build_client(config: Any = None) -> OpenAI:
+    config = config or current_config()
 
     headers: dict[str, str] = {}
     if config.openrouter_site_url:
@@ -59,7 +59,15 @@ def _build_client() -> OpenAI:
     kwargs: dict[str, Any] = {
         "base_url": config.base_url,
         "timeout": settings.llm_timeout,
+        # Never silently repeat a potentially billable course or tutor request.
+        "max_retries": 0,
     }
+    # System proxies can intercept localhost, including private study material.
+    from urllib.parse import urlsplit
+
+    if urlsplit(config.base_url).hostname in ("localhost", "127.0.0.1", "::1"):
+        import httpx
+        kwargs["http_client"] = httpx.Client(trust_env=False, timeout=settings.llm_timeout)
     # Local servers usually need no key; OpenAI-compatible SDKs reject "".
     if config.api_key:
         kwargs["api_key"] = config.api_key

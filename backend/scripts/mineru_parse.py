@@ -1,86 +1,57 @@
-"""Parse a PDF with MinerU and write Markdown plus the extracted images.
-
-This runs inside MinerU's own virtual environment, because that is where the
-models and the parser live.  Socrata calls it as a subprocess.
-
-Usage:
-    python mineru_parse.py <input.pdf> <output-dir> [--tier standard]
-"""
+"""Run in the isolated MinerU 4 environment. Keep real PDF page indices."""
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
+import re
+from importlib.metadata import version
 from pathlib import Path
 
 
-def main() -> int:
-    if len(sys.argv) < 3:
-        print("usage: mineru_parse.py <input.pdf> <output-dir> [--tier T]", file=sys.stderr)
-        return 2
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", nargs="?", type=Path)
+    parser.add_argument("output", nargs="?", type=Path)
+    parser.add_argument("--tier", default="flash", choices=("flash", "basic", "standard", "advanced"))
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
 
-    source = Path(sys.argv[1])
-    output = Path(sys.argv[2])
-    tier = "standard"
-    if "--tier" in sys.argv:
-        index = sys.argv.index("--tier")
-        if index + 1 < len(sys.argv):
-            tier = sys.argv[index + 1]
+    from docvortex.export import materialize_middle
+    from mineru.parser import MinerUParser, ParseResult
+    import onnxruntime  # noqa: F401 - catch missing native DLLs during setup
 
-    output.mkdir(parents=True, exist_ok=True)
+    if args.check:
+        print(version("mineru"))
+        return
+    if not args.source or not args.output:
+        parser.error("a PDF and an output directory are required")
 
-    from mineru.parser import MinerUParser
+    result = MinerUParser(tier=args.tier).parse(args.source)
+    middle, assets = materialize_middle(result.middle_json)
+    pages = {}
+    images = []
+    for page in middle.pages:
+        number = page.page_idx + 1
+        single = middle.model_copy(update={"pages": [page]})
+        text = ParseResult(middle_json=single).markdown()
 
-    parser = MinerUParser(tier=tier)
-    result = parser.parse(source)
+        def image(match: re.Match[str]) -> str:
+            caption, path = match.groups()
+            payload = assets.get(path)
+            suffix = Path(path).suffix.lower()
+            if payload and suffix in {".jpg", ".jpeg", ".png", ".webp"}:
+                filename = f"image_{len(images) + 1:04d}{suffix}"
+                (args.output / filename).write_bytes(payload)
+                images.append({"filename": filename, "page_number": number, "caption": caption})
+            # The reader already displays figures alongside the text.
+            return caption
 
-    markdown = ""
-    try:
-        markdown = result.markdown() or ""
-    except Exception as exc:
-        print(f"could not render markdown: {exc}", file=sys.stderr)
-
-    if not markdown:
-        try:
-            content = result.structured_content()
-            markdown = "\n\n".join(
-                str(item.get("text", ""))
-                for item in (content or [])
-                if isinstance(item, dict)
-            )
-        except Exception:
-            markdown = ""
-
-    (output / "document.md").write_text(markdown, encoding="utf-8")
-
-    # The writer persists the images and the per-page JSON alongside it.
-    images: list[str] = []
-    try:
-        from mineru.parser.writer import FileBasedDataWriter
-
-        result.save(FileBasedDataWriter(str(output)))
-    except Exception as exc:  # pragma: no cover - images are optional
-        print(f"could not save images: {exc}", file=sys.stderr)
-
-    # MinerU writes the figures into an "images" folder, as .jpg.
-    image_dir = output / "images"
-    if image_dir.exists():
-        for number, path in enumerate(sorted(image_dir.iterdir()), start=1):
-            if not path.is_file():
-                continue
-            target = image_dir / f"image_{number:04d}{path.suffix}"
-            if path != target:
-                path.replace(target)
-            images.append(target.name)
-
-    (output / "manifest.json").write_text(
-        json.dumps({"markdown_bytes": len(markdown), "images": images}),
-        encoding="utf-8",
+        pages[number] = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", image, text)
+    (args.output / "manifest.json").write_text(
+        json.dumps({"pages": pages, "images": images}, ensure_ascii=False), encoding="utf-8"
     )
-
-    print(f"wrote {len(markdown)} characters and {len(images)} images")
-    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

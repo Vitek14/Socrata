@@ -5,6 +5,7 @@ import type {
   ChunkSize,
   ConnectionTest,
   DiscoveryResult,
+  Flashcard,
   KnowledgeGap,
   LocalModel,
   Plan,
@@ -28,7 +29,7 @@ import type {
  * easy to end up with a new screen on an old backend — which answers "Not
  * Found" to every new route.  The number lets the screens say that plainly.
  */
-export const BACKEND_API_VERSION = 4;
+export const BACKEND_API_VERSION = 5;
 
 /**
  * The address the API is reached at.
@@ -117,6 +118,19 @@ export const api = {
 
   getProject: (id: number) => request<ProjectDetail>(`/api/projects/${id}`),
 
+  createTopic: (topic: string, level: string, lessons: number) =>
+    request<ProjectBrief>("/api/projects/topic", {
+      method: "POST", body: JSON.stringify({ topic, level, lessons }),
+    }),
+
+  draftCards: (chapterId: number) =>
+    request<Flashcard[]>(`/api/anki/draft/${chapterId}`, { method: "POST" }),
+
+  sendCards: (deck: string, cards: Flashcard[]) =>
+    request<{ added: number; skipped: number }>("/api/anki/send", {
+      method: "POST", body: JSON.stringify({ deck, cards }),
+    }),
+
   uploadProject: (
     file: File,
     title?: string,
@@ -124,6 +138,7 @@ export const api = {
       extractor?: string;
       device?: string;
       modelPath?: string;
+      mineruTier?: string;
     },
   ) => {
     const form = new FormData();
@@ -131,6 +146,7 @@ export const api = {
     if (title) form.append("title", title);
     if (options?.extractor) form.append("extractor", options.extractor);
     if (options?.device) form.append("device", options.device);
+    if (options?.mineruTier) form.append("mineru_tier", options.mineruTier);
     if (options?.modelPath !== undefined) {
       form.append("model_path", options.modelPath);
     }
@@ -150,10 +166,10 @@ export const api = {
       { method: "POST" },
     ),
 
-  generatePlan: (id: number, chunkSize: ChunkSize, pace?: string) =>
+  generatePlan: (id: number, chunkSize: ChunkSize, pace?: string, local = true) =>
     request<Plan>(`/api/projects/${id}/plan`, {
       method: "POST",
-      body: JSON.stringify({ chunk_size: chunkSize, pace: pace ?? null }),
+      body: JSON.stringify({ chunk_size: chunkSize, pace: pace ?? null, local }),
     }),
 
   startSession: (projectId: number, planSessionId?: number) =>
@@ -217,6 +233,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(values),
     }),
+
+  installMineru: () => request<{ detail: string }>("/api/settings/mineru/install", { method: "POST" }),
+
+  getMineruProgress: () =>
+    request<{ active: boolean; phase: string; elapsed: number }>("/api/settings/mineru/progress"),
 
   getCapabilities: () => request<Capabilities>("/api/settings/capabilities"),
 

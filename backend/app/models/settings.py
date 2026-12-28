@@ -43,15 +43,16 @@ class AppSettings(SQLModel, table=True):
     retrieval_top_k: int = 6
 
     # --- Document extraction --------------------------------------------
-    # Which extractor parses an uploaded PDF: "docling" or "mineru".
+    # Which extractor parses an uploaded PDF: docling, mineru or pymupdf.
     extractor: str = Field(default="docling", index=True)
-    # Where the extractor's model weights live.  Empty means the library's
-    # own default cache.
+    # Docling and MinerU have incompatible cache layouts. Keep each choice
+    # even when the user switches extractors for a single upload.
     extractor_model_path: str = ""
+    mineru_model_path: str = ""
     # Inference runner: "auto", "cpu", "cuda" or "vulkan".
     extractor_device: str = Field(default="auto")
     # minerU only: the parse tier ("flash", "basic", "standard", "advanced").
-    mineru_tier: str = Field(default="standard")
+    mineru_tier: str = Field(default="flash")
     # minerU only: run its own local server instead of the remote service.
     mineru_local: bool = Field(default=True)
     # Read formulas with docling's formula model, so they arrive as LaTeX.
@@ -61,6 +62,8 @@ class AppSettings(SQLModel, table=True):
     # The language the questions are asked in: "auto" follows the document,
     # anything else is an ISO code ("ru") or a name ("Russian").
     socratic_language: str = Field(default="auto")
+    # None inherits SOCRATIC_CONTEXT_CHARS until changed in Settings.
+    context_chars: int | None = None
 
     # --- Storage --------------------------------------------------------
     # Where project files are written.  Empty means the storage volume.

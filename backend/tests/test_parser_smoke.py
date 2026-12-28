@@ -1,6 +1,7 @@
 """Smoke test: parse a PDF and check the extracted structure."""
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -8,12 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services import parser  # noqa: E402
 
 PDF = Path(__file__).resolve().parents[1] / "testdata" / "attention.pdf"
-MEDIA = Path(__file__).resolve().parents[1] / "storage" / "media" / "_smoke"
 
 
 def main() -> None:
-    MEDIA.mkdir(parents=True, exist_ok=True)
-    parsed, parser_name = parser.parse_pdf(PDF, MEDIA)
+    with tempfile.TemporaryDirectory() as media:
+        parsed, parser_name = parser.parse_pdf(PDF, Path(media))
     print(f"parser: {parser_name}")
     print(f"pages: {parsed.page_count}")
     print(f"images: {len(parsed.images)}")

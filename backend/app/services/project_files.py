@@ -13,7 +13,9 @@ A project folder holds the original PDF, the extracted text and the images:
 
 from __future__ import annotations
 
+import filecmp
 import logging
+from contextlib import suppress
 import shutil
 from pathlib import Path
 
@@ -52,13 +54,28 @@ def documents_dir() -> Path:
 
 def store_original(project_id: int, source: Path, filename: str) -> Path:
     """Copy the uploaded PDF into the project's folder."""
-    target = project_dir(project_id) / "document.pdf"
     try:
+        target = project_dir(project_id) / "document.pdf"
         shutil.copy2(source, target)
     except Exception:
         logger.warning("Could not copy the original document", exc_info=True)
         return source
     return target
+
+
+def remove_copies(project_id: int, upload: Path, images: list[str]) -> None:
+    folder = settings_service.projects_root(settings.storage_dir) / str(project_id)
+    original = folder / "document.pdf"
+    if not upload.is_file() or not original.is_file() or not filecmp.cmp(upload, original, shallow=False):
+        return
+    original.unlink()
+    (folder / "text" / "document.md").unlink(missing_ok=True)
+    for name in images:
+        (folder / "media" / name).unlink(missing_ok=True)
+    # Leave additional files placed here by the user untouched.
+    for path in (folder / "media", folder / "text", folder):
+        with suppress(OSError):
+            path.rmdir()
 
 
 def store_extracted_text(project_id: int, text: str) -> Path:

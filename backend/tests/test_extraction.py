@@ -54,11 +54,13 @@ def test_docling() -> None:
 
 
 def test_mineru_available() -> None:
-    check(
-        "mineru environment found",
-        extraction.mineru_available(),
-        extraction.DEFAULT_MINERU_PYTHON,
-    )
+    from app.services import mineru
+
+    found, detail = mineru.probe()
+    if not found and not mineru.interpreter():
+        print("[SKIP] Optional MinerU not installed")
+        return
+    check("MinerU parser imports in its own environment", found, detail)
 
 
 if __name__ == "__main__":

@@ -1,30 +1,30 @@
 """Document extraction: choosing a parser, a model path and an inference runner.
 
-Two extractors are supported:
+Layout-aware extractors (the built-in PDF text path lives in parser.py):
 
 * **Docling** (the default) — layout and table models, text and structure.
 * **MinerU** — a heavier pipeline that also handles formulas and complex
   layouts.  It runs in its own virtual environment, so it is invoked as a
   subprocess rather than imported.
 
-Both accept a model directory and a device.  The device is resolved in order:
-the user's choice, then whatever the machine actually offers, falling back to
-CPU.  The resolution is reported so the UI can show what will really be used.
+Docling uses the backend's torch installation, whereas MinerU selects its
+own ONNX provider independently.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
-import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-EXTRACTORS = ("docling", "mineru")
+EXTRACTORS = ("docling", "mineru", "pymupdf")
 DEVICES = ("auto", "cpu", "cuda", "vulkan")
 
 
@@ -35,18 +35,9 @@ def default_mineru_python() -> str:
     directly.  ``MINERU_PYTHON`` points at it; otherwise the usual names are
     tried, and the PATH is searched.
     """
-    configured = os.environ.get("MINERU_PYTHON", "").strip()
-    if configured:
-        return configured
+    from app.services import mineru
 
-    import shutil
-
-    for name in ("mineru", "python"):
-        found = shutil.which(name)
-        if found and "mineru" in found.lower():
-            return found
-
-    return ""
+    return mineru.interpreter()
 
 
 @dataclass
@@ -78,7 +69,7 @@ class ExtractionConfig:
     extractor: str = "docling"
     model_path: str = ""
     device: str = "auto"
-    mineru_tier: str = "standard"
+    mineru_tier: str = "flash"
     mineru_local: bool = True
     mineru_python: str = ""
     #: Ask docling to run its formula model and emit LaTeX.  Slower, and it
@@ -181,7 +172,12 @@ def resolve_device(preferred: str) -> str:
 # --------------------------------------------------------------------------
 @dataclass
 class ExtractionResult:
-    markdown: str
+    pages: dict[int, str]
+
+    @property
+    def markdown(self) -> str:
+        return "\n\n".join(self.pages[n] for n in sorted(self.pages))
+
     images: list[dict[str, Any]] = field(default_factory=list)
     outline: list[dict[str, Any]] = field(default_factory=list)
     extractor: str = "docling"
@@ -201,12 +197,12 @@ def extract(
             return _extract_mineru(pdf_path, config, media_dir)
         except Exception as exc:
             logger.warning("MinerU extraction failed, falling back to Docling", exc_info=True)
-            fallback = ExtractionConfig(
-                extractor="docling",
-                model_path=config.model_path,
-                device=config.device,
-            )
-            result = _extract_docling(pdf_path, fallback, media_dir)
+            # A MinerU model directory is not a Docling artifacts directory.
+            fallback = ExtractionConfig(device=config.device, formula_enrichment=config.formula_enrichment)
+            try:
+                result = _extract_docling(pdf_path, fallback, media_dir)
+            except Exception as second:
+                raise RuntimeError(f"MinerU: {exc}; Docling: {second}") from second
             result.warning = f"MinerU failed ({exc}); used Docling instead."
             return result
 
@@ -228,17 +224,25 @@ def _extract_docling(
     options = PdfPipelineOptions()
     if getattr(config, "formula_enrichment", False):
         options.do_formula_enrichment = True
-    options.generate_page_images = True
+    options.generate_page_images = False
     options.generate_picture_images = True
-    options.images_scale = 2.0
+    options.images_scale = 1.5
     options.do_ocr = False
     options.do_table_structure = True
 
-    # Docling's own cache, unless the user points at their own weights.
-    if config.model_path:
-        artifacts = Path(config.model_path)
-        if artifacts.exists():
-            options.artifacts_path = str(artifacts)
+    from app.services import extractor_info
+
+    # The Settings downloader writes a local artifacts tree. With no explicit
+    # path Docling would otherwise download the same weights into the HF cache.
+    artifacts = Path(config.model_path).expanduser() if config.model_path else extractor_info.docling_cache_dir()
+    if config.model_path or extractor_info.has_docling_models(artifacts):
+        if not artifacts.is_dir():
+            raise ValueError(f"Docling model directory not found: {artifacts}. Download models in Settings.")
+        if options.do_formula_enrichment and not (artifacts / "ds4sd--CodeFormula").is_dir():
+            from docling.models.code_formula_model import CodeFormulaModel
+
+            CodeFormulaModel.download_models(local_dir=artifacts / "ds4sd--CodeFormula")
+        options.artifacts_path = str(artifacts)
 
     options.accelerator_options.device = (
         AcceleratorDevice.CUDA
@@ -249,20 +253,41 @@ def _extract_docling(
     converter = DocumentConverter(
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
     )
-    result = converter.convert(str(pdf_path))
-    doc = result.document
+    import fitz
+    from app.services.parser import build_outline_from_document
 
-    pages: list[dict[str, Any]] = []
-    for page_number in range(1, len(doc.pages) + 1):
-        try:
-            text = doc.export_to_markdown(page_no=page_number)
-        except Exception:
-            text = ""
-        pages.append({"page_number": page_number, "text": text})
+    from io import BytesIO
+    from docling.datamodel.base_models import DocumentStream
 
-    images: list[dict[str, Any]] = []
+    output = ExtractionResult(pages={}, device=device, model_path=str(options.artifacts_path or ""))
     media_dir.mkdir(parents=True, exist_ok=True)
-    for number, picture in enumerate(doc.pictures, start=1):
+    # Docling 2.26 indexes figures by absolute page number even with page_range.
+    # Give it self-contained batches to bound bitmap memory without that crash.
+    with fitz.open(pdf_path) as source:
+        for offset in range(0, len(source), 24):
+            size = min(24, len(source) - offset)
+            if len(source) <= 24:
+                batch = str(pdf_path)
+            else:
+                with fitz.open() as part:
+                    part.insert_pdf(source, from_page=offset, to_page=offset + size - 1)
+                    batch = DocumentStream(name=f"batch-{offset}.pdf", stream=BytesIO(part.tobytes()))
+            doc = converter.convert(batch).document
+            for number in range(1, size + 1):
+                try:
+                    output.pages[offset + number] = doc.export_to_markdown(page_no=number)
+                except Exception:
+                    logger.warning("Docling export failed on page %d", offset + number, exc_info=True)
+            for heading in build_outline_from_document(doc):
+                heading["page"] += offset
+                output.outline.append(heading)
+            _save_pictures(doc, output.images, media_dir, offset)
+            del doc
+    return output
+
+
+def _save_pictures(doc: Any, images: list[dict[str, Any]], media_dir: Path, offset: int) -> None:
+    for picture in doc.pictures:
         page_number = 1
         bbox: list[float] = []
         try:
@@ -275,7 +300,7 @@ def _extract_docling(
         except Exception:
             logger.debug("Could not read picture metadata", exc_info=True)
 
-        filename = f"image_{number:04d}.png"
+        filename = f"image_{len(images) + 1:04d}.png"
         try:
             image = picture.get_image(doc)
             if image is None:
@@ -287,33 +312,18 @@ def _extract_docling(
 
         caption = ""
         try:
-            captions = picture.captions or []
-            if captions:
-                caption = captions[0].text
+            caption = picture.caption_text(doc) or ""
         except Exception:
             pass
 
         images.append(
             {
                 "filename": filename,
-                "page_number": page_number,
+                "page_number": offset + page_number,
                 "bbox": bbox,
                 "caption": caption,
             }
         )
-
-    from app.services.parser import build_outline_from_document
-
-    outline = build_outline_from_document(doc)
-
-    return ExtractionResult(
-        markdown="\n\n".join(page["text"] for page in pages),
-        images=images,
-        outline=outline,
-        extractor="docling",
-        device=device,
-        model_path=options.artifacts_path or "",
-    )
 
 
 def _extract_mineru(
@@ -323,110 +333,39 @@ def _extract_mineru(
     python = config.mineru_python or default_mineru_python()
     if not python:
         raise RuntimeError(
-            "MinerU was not found. Set MINERU_PYTHON to the python.exe of "
-            "MinerU's own environment, or install it and try again."
+            "MinerU was not found. Install it in Settings → Document extraction."
         )
-    if not Path(python).exists():
-        raise RuntimeError(f"MinerU's Python was not found at {python}")
+    from app.services import mineru
 
-    script = Path(__file__).resolve().parents[2] / "scripts" / "mineru_parse.py"
-    if not script.exists():
-        raise RuntimeError(f"The MinerU helper script is missing at {script}")
-
-    output_dir = media_dir.parent / "mineru"
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    command = [
-        python,
-        str(script),
-        # Absolute paths: the subprocess runs with a different working directory.
-        str(pdf_path.resolve()),
-        str(output_dir.resolve()),
-        "--tier",
-        config.mineru_tier,
-    ]
-    logger.info("Running MinerU: %s", " ".join(command))
-    # MinerU prints UTF-8 on Windows, where the default codec is cp1251.
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=1800,
-        cwd=str(output_dir),
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(
-            f"MinerU exited with {completed.returncode}: "
-            f"{(completed.stderr or completed.stdout or '')[-800:]}"
-        )
-
-    markdown = _read_mineru_markdown(output_dir)
-    images = _collect_mineru_images(output_dir, media_dir)
-    outline = _outline_from_markdown(markdown)
-
-    return ExtractionResult(
-        markdown=markdown,
-        images=images,
-        outline=outline,
-        extractor="mineru",
-        device=resolve_device(config.device),
-        model_path=config.model_path,
-    )
-
-
-def _read_mineru_markdown(output_dir: Path) -> str:
-    """MinerU writes the document markdown next to its output."""
-    for name in ("document.md", "markdown.md"):
-        path = output_dir / name
-        if path.exists():
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace").strip()
-            except Exception:
-                continue
-            if text:
-                return text
-    return ""
-
-
-def _collect_mineru_images(output_dir: Path, media_dir: Path) -> list[dict[str, Any]]:
-    """Move MinerU's extracted images into the project's media folder."""
+    if not Path(python).is_file():
+        raise RuntimeError("MinerU is missing. Install it in Settings → Document extraction.")
+    models = Path(config.model_path).expanduser() if config.model_path else mineru.model_dir()
+    env = mineru.environment()
+    env.update(MINERU_MODEL_BASE_DIR=str(models.absolute()),
+               HF_HOME=str(mineru.root() / "hf-cache"), HF_HUB_DISABLE_XET="1")
+    # The standalone ONNX runtime selects its own accelerator, not backend torch.
+    device = {"cpu": "cpu", "cuda": "gpu"}.get(config.device, "auto")
+    env["MINERU_MODEL_ONNX_DEVICE"] = device
+    if device == "cpu":
+        env["MINERU_DEVICE_MODE"] = "cpu"
     media_dir.mkdir(parents=True, exist_ok=True)
-    images: list[dict[str, Any]] = []
-    image_dir = output_dir / "images"
-    if not image_dir.exists():
-        return images
-
-    for number, path in enumerate(sorted(image_dir.iterdir()), start=1):
-        if not path.is_file():
-            continue
-        filename = f"image_{number:04d}{path.suffix}"
-        try:
-            shutil.copy2(path, media_dir / filename)
-        except Exception:
-            logger.warning("Could not copy MinerU image %s", path, exc_info=True)
-            continue
-        images.append({"filename": filename, "page_number": 0, "bbox": [], "caption": ""})
-    return images
-
-
-def _outline_from_markdown(markdown: str) -> list[dict[str, Any]]:
-    """Headings from MinerU's markdown, with page numbers guessed from order."""
-    import re
-
-    outline: list[dict[str, Any]] = []
-    for line in markdown.splitlines():
-        match = re.match(r"^(#{1,6})\s+(.*)$", line.strip())
-        if not match:
-            continue
-        title = match.group(2).strip()
-        if not title:
-            continue
-        outline.append({"title": title, "level": len(match.group(1)), "page": 0})
-    return outline
+    # Each invocation gets its own directory, even when uploads overlap.
+    with tempfile.TemporaryDirectory(dir=media_dir.parent) as temp:
+        mineru.run([python, "-I", str(mineru.HELPER), str(pdf_path.resolve()),
+                    temp, "--tier", config.mineru_tier], env, 3600)
+        data = json.loads((Path(temp) / "manifest.json").read_text(encoding="utf-8"))
+        pages = {int(n): text for n, text in data["pages"].items()}
+        if not any(t.strip() for t in pages.values()):
+            raise ValueError("MinerU returned no readable text")
+        for image in data["images"]:
+            name = Path(image["filename"]).name
+            shutil.copyfile(Path(temp) / name, media_dir / name)
+    return ExtractionResult(pages=pages, images=data["images"], extractor="mineru",
+                            device=device, model_path=str(models))
 
 
 def mineru_available(python: str = "") -> bool:
     """Whether MinerU's own environment can be reached from here."""
-    return bool(python) and Path(python).exists()
+    from app.services import mineru
+
+    return mineru.probe(python)[0]

@@ -1,240 +1,141 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { ArrowUpRight, BookOpen, CheckCheck, Flame, MessagesSquare, Target } from "lucide-react";
 import { api } from "@/api/client";
+import type { ProgressSummary } from "@/api/types";
 import { Layout, ErrorNote, Spinner } from "@/components/Layout";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
-/** A short, human way to say when something last happened. */
-function when(iso: string | null): string {
-  if (!iso) return "not yet";
-  const then = new Date(iso);
-  const days = Math.floor((Date.now() - then.getTime()) / 86_400_000);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days} days ago`;
-  return then.toLocaleDateString();
+function percent(n: number, total: number) {
+  return total ? Math.round((100 * n) / total) : 0;
 }
 
-/** A number with a bar under it, for "x of y". */
-function Stat({
-  label,
-  value,
-  detail,
-  fraction,
-}: {
-  label: string;
-  value: string | number;
-  detail?: string;
-  fraction?: number;
-}) {
+const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+
+function Activity({ activity, totals }: ProgressSummary) {
+  const peak = Math.max(1, ...activity.map(day => day.count));
+  const answers = activity.reduce((sum, day) => sum + day.count, 0);
   return (
-    <Card>
-      <CardContent className="space-y-2 py-4">
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">
-          {label}
-        </p>
-        <p className="text-2xl font-semibold tabular-nums">{value}</p>
-        {detail ? (
-          <p className="text-xs text-muted-foreground">{detail}</p>
-        ) : null}
-        {fraction !== undefined ? (
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-[width]"
-              style={{ width: `${Math.min(100, Math.max(0, fraction * 100))}%` }}
-            />
-          </div>
-        ) : null}
-      </CardContent>
+    <Card className="min-w-0 p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-semibold">Daily practice</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {answers} {answers === 1 ? "answer" : "answers"} · active on {totals.study_days} of the last {activity.length} days · UTC
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+          <Flame className="size-4" /> {totals.streak_days}-day streak
+        </span>
+      </div>
+      <div className="mt-6 flex justify-between gap-1 sm:gap-2" role="list" aria-label="Student answers by day">
+        {activity.map(({ date: day, count }, i) => {
+          const today = i === activity.length - 1;
+          const label = `${date.format(new Date(day))}: ${count} ${count === 1 ? "answer" : "answers"}`;
+          return (
+            <div key={day} role="listitem" aria-label={label} title={label} className="min-w-0 flex-1 text-center text-[11px] tabular-nums">
+              <div className="relative flex h-28 flex-col justify-end rounded-t bg-muted/50">
+                {count > 0 && <span className="mb-1 font-medium">{count}</span>}
+                <div className={cn("mx-auto w-full max-w-10 rounded-t", today ? "bg-primary" : count ? "bg-teal-700/80 dark:bg-teal-400/75" : "bg-border")}
+                  style={{ height: count ? `${Math.max(4, (count / peak) * 78)}%` : 2 }} />
+              </div>
+              <p className={cn("mt-2 text-muted-foreground", today && "font-bold text-primary")}>{Number(day.slice(-2))}</p>
+            </div>
+          );
+        })}
+      </div>
+      {!answers && <p className="mt-4 text-xs text-muted-foreground">Answer a tutor question to start your streak.</p>}
     </Card>
   );
 }
 
-export function ProgressPage() {
-  const progress = useQuery({
-    queryKey: ["progress"],
-    queryFn: api.getProgress,
-  });
-
-  const data = progress.data;
-  const totals = data?.totals;
-  const most = Math.max(1, ...(data?.activity ?? []).map((day) => day.count));
-
+function Dashboard({ data }: { data: ProgressSummary }) {
+  const { totals: t, projects } = data;
+  const [gapsOnly, setGapsOnly] = useState(false);
+  const coverage = percent(t.objectives_covered, t.objectives_total);
+  const visible = projects.filter(project => !gapsOnly || project.gaps_open > 0);
+  const stats = [
+    { icon: BookOpen, name: "Chapters finished", n: t.chapters_done, total: t.chapters, hint: "In current plans" },
+    { icon: MessagesSquare, name: "Sessions complete", n: t.sessions_completed, total: t.sessions, hint: "Of all sessions started" },
+    { icon: CheckCheck, name: "Exercises passed", n: t.exercises_passed, total: t.exercises, hint: "Of all exercises set" },
+    { icon: Target, name: "Open gaps", n: t.gaps_open, total: null, hint: `${t.gaps_resolved} resolved` },
+  ];
   return (
-    <Layout
-      title="Progress"
-      subtitle="What you have read, what you have shown you understand, and what is still open."
-      back={{ to: "/", label: "Library" }}
-    >
-      {progress.isLoading ? <Spinner label="Counting…" /> : null}
-      {progress.isError ? (
-        <ErrorNote>{(progress.error as Error).message}</ErrorNote>
-      ) : null}
-
-      {totals && totals.projects === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            Nothing read yet. Add a PDF on the library screen and the numbers
-            start here.
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {totals && totals.projects > 0 ? (
-        <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <Stat
-              label="Objectives"
-              value={`${totals.objectives_covered} / ${totals.objectives_total}`}
-              detail="demonstrated in dialogue"
-              fraction={
-                totals.objectives_total
-                  ? totals.objectives_covered / totals.objectives_total
-                  : 0
-              }
-            />
-            <Stat
-              label="Chapters finished"
-              value={`${totals.chapters_done} / ${totals.chapters}`}
-              detail="every objective covered"
-              fraction={totals.chapters ? totals.chapters_done / totals.chapters : 0}
-            />
-            <Stat
-              label="Exercises"
-              value={
-                totals.exercises
-                  ? `${totals.exercises_passed} / ${totals.exercises}`
-                  : "—"
-              }
-              detail={
-                totals.exercises
-                  ? "passed when checked"
-                  : "set when a chapter calls for practice"
-              }
-            />
-            <Stat
-              label="Open gaps"
-              value={totals.gaps_open}
-              detail={`${totals.gaps_resolved} resolved`}
-            />
-            <Stat
-              label="Study streak"
-              value={`${totals.streak_days} ${totals.streak_days === 1 ? "day" : "days"}`}
-              detail={`${totals.study_days} days with work in the last ${data.activity.length}`}
-            />
+    <div className="space-y-5">
+      <section className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+        <Card className="flex flex-col justify-between gap-7 overflow-hidden bg-gradient-to-br from-primary/10 via-card to-card p-6">
+          <h2 className="font-semibold">Learning objectives</h2>
+          <div className="flex flex-wrap items-center gap-5">
+            <div className="relative grid size-32 shrink-0 place-items-center">
+              <svg viewBox="0 0 100 100" aria-hidden="true" className="absolute inset-0 -rotate-90 fill-none stroke-[8]">
+                <circle cx="50" cy="50" r="44" className="stroke-secondary" />
+                {coverage > 0 && <circle cx="50" cy="50" r="44" pathLength="100" strokeDasharray={`${coverage} 100`} strokeLinecap="round" className="stroke-primary" />}
+              </svg>
+              <span className="text-3xl font-semibold tracking-tight">{t.objectives_total ? `${coverage}%` : "—"}</span>
+            </div>
+            <div className="min-w-32 flex-1">
+              <p className="text-xl font-semibold tabular-nums">{t.objectives_covered} of {t.objectives_total}</p>
+              <p className="mt-1 text-sm text-muted-foreground">demonstrated in dialogue</p>
+            </div>
           </div>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
-                Last {data.activity.length} days
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-end gap-1.5">
-                {data.activity.map((day) => (
-                  <div
-                    key={day.date}
-                    className="flex-1"
-                    title={`${day.date}: ${day.count}`}
-                  >
-                    <div
-                      className={
-                        day.count > 0
-                          ? "w-full rounded-sm bg-primary"
-                          : "w-full rounded-sm bg-muted"
-                      }
-                      style={{ height: `${Math.max(4, (day.count / most) * 64)}px` }}
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
-                <span>{data.activity[0]?.date}</span>
-                <span>{data.activity[data.activity.length - 1]?.date}</span>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {totals.sessions} dialogue{sessions(totals.sessions)}
-                {totals.sessions_completed
-                  ? `, ${totals.sessions_completed} finished`
-                  : ""}
-                .
-              </p>
-            </CardContent>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t.objectives_total ? "Based on current plans. Finishing a session alone doesn’t count as demonstrating an objective." : "Create a study plan to see your objectives here."}</p>
+        </Card>
+        <Activity {...data} />
+      </section>
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {stats.map(({ icon: Icon, name, n, total, hint }) => (
+          <Card key={name} className="p-4 sm:p-5">
+            <h2 className="flex items-center gap-2 text-sm font-medium"><Icon className="size-4 shrink-0 text-muted-foreground" />{name}</h2>
+            <p className="mt-3 text-2xl font-semibold tabular-nums">{n}{total !== null && <span className="text-base font-normal text-muted-foreground"> / {total}</span>}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
           </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>By document</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {data.projects.map((project) => {
-                const fraction = project.objectives_total
-                  ? project.objectives_covered / project.objectives_total
-                  : 0;
-                return (
-                  <div
-                    key={project.id}
-                    className="rounded-md border border-border px-3 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <Link
-                        to={`/projects/${project.id}`}
-                        className="font-medium hover:underline"
-                      >
-                        {project.title}
-                      </Link>
-                      <span className="text-xs text-muted-foreground">
-                        last studied {when(project.last_studied)}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${Math.min(100, fraction * 100)}%` }}
-                      />
-                    </div>
-
-                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span>
-                        {project.objectives_covered} / {project.objectives_total}{" "}
-                        objectives
-                      </span>
-                      <span>
-                        {project.chapters_done} / {project.chapters} chapters
-                        finished
-                      </span>
-                      <span>
-                        {project.sessions_completed} of {project.sessions}{" "}
-                        dialogues finished
-                      </span>
-                      <span>
-                        {project.exercises_passed} / {project.exercises}{" "}
-                        exercises passed
-                      </span>
-                      <span
-                        className={
-                          project.gaps_open > 0
-                            ? "text-amber-700 dark:text-amber-400"
-                            : undefined
-                        }
-                      >
-                        {project.gaps_open} open gap
-                        {project.gaps_open === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </CardContent>
-          </Card>
+        ))}
+      </section>
+      <section className="pt-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">Your projects <span className="text-sm font-normal text-muted-foreground">({visible.length})</span></h2>
+          <label className="flex items-center gap-2 text-sm"><input className="accent-primary" type="checkbox" checked={gapsOnly} onChange={e => setGapsOnly(e.target.checked)} />With open gaps</label>
         </div>
-      ) : null}
-    </Layout>
+        <Card className="divide-y">
+          {!visible.length && <p className="p-6 text-sm text-muted-foreground">No open gaps to review.</p>}
+          {visible.map(p => (
+            <div key={p.id} className="grid items-center gap-4 p-5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_8rem]">
+              <div>
+                <Link to={`/projects/${p.id}`} className="break-words font-medium hover:underline">{p.title} <ArrowUpRight className="inline size-4 text-muted-foreground" /></Link>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {p.last_studied ? `Last studied ${date.format(new Date(p.last_studied))}` : "Not started"}
+                  {p.chapters > 0 && ` · ${p.chapters_done}/${p.chapters} ${p.chapters === 1 ? "chapter" : "chapters"}`}
+                  {p.exercises > 0 && ` · ${p.exercises_passed}/${p.exercises} ${p.exercises === 1 ? "exercise" : "exercises"} passed`}
+                </p>
+              </div>
+              <div>
+                <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>Objectives</span><span>{p.objectives_total ? `${p.objectives_covered} / ${p.objectives_total}` : "Not set"}</span></div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-teal-700 dark:bg-teal-400" style={{ width: `${percent(p.objectives_covered, p.objectives_total)}%` }} /></div>
+              </div>
+              <Link to={`/projects/${p.id}/gaps`} className={cn("text-sm hover:underline sm:text-right", p.gaps_open ? "font-medium text-primary" : "text-muted-foreground")}>{p.gaps_open ? `Review ${p.gaps_open} gap${p.gaps_open === 1 ? "" : "s"}` : "No open gaps"}</Link>
+            </div>
+          ))}
+        </Card>
+      </section>
+    </div>
   );
 }
 
-function sessions(count: number): string {
-  return count === 1 ? "" : "s";
+export function ProgressPage() {
+  const progress = useQuery({ queryKey: ["progress"], queryFn: api.getProgress });
+  return (
+    <Layout title="Progress" back={{ to: "/", label: "Library" }}>
+      {progress.isLoading ? <Spinner label="Loading progress…" /> : progress.isError ? <ErrorNote>{progress.error.message}</ErrorNote>
+        : progress.data?.projects.length ? <Dashboard data={progress.data} /> : (
+          <Card className="space-y-3 p-12 text-center">
+            <BookOpen className="mx-auto size-8 text-primary" />
+            <h2 className="text-lg font-medium">Your study history starts here</h2>
+            <p className="text-sm text-muted-foreground">Start with a PDF or a topic. Your answers, objectives and gaps will appear here.</p>
+            <Link to="/" className="inline-block text-sm font-medium text-primary underline">Create a project</Link>
+          </Card>
+        )}
+    </Layout>
+  );
 }

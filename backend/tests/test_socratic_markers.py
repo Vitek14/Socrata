@@ -134,6 +134,8 @@ def test_answer_gap_detection() -> None:
 def test_duplicate_detection() -> None:
     existing = set()
     check("first gap is new", not _is_duplicate("how the multi-head splits", existing))
+    check("a Cyrillic gap is kept", not _is_duplicate("как вычислить площадь", existing))
+    check("a CJK gap is kept", not _is_duplicate("如何计算面积", existing))
     existing.add("how the multi-head splits")
 
     check(

@@ -13,6 +13,8 @@
 # pick the build that matches their GPU.
 
 import os
+import sys
+import sysconfig
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
@@ -117,7 +119,8 @@ EXCLUDED = [
 ]
 
 # Data files the packages need at runtime.
-DATAS = []
+DATAS = [(str(ROOT / "scripts" / "mineru_parse.py"), "scripts")]
+UV = Path(sysconfig.get_path("scripts")) / ("uv.exe" if sys.platform == "win32" else "uv")
 for package in (
     "docling",
     "docling_core",
@@ -139,7 +142,7 @@ for package in (
 a = Analysis(
     [str(ENTRY)],
     pathex=[str(ROOT)],
-    binaries=[],
+    binaries=[(str(UV), ".")],
     datas=DATAS,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],

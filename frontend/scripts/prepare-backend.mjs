@@ -17,7 +17,7 @@ const backend = join(repo, "backend");
 const target = join(frontend, ".tauri-backend");
 
 /** The files and folders the backend needs at runtime. */
-const INCLUDE = ["app", "alembic", "alembic.ini", "requirements.txt", "run.py"];
+const INCLUDE = ["app", "scripts", "alembic", "alembic.ini", "requirements.txt", "run.py"];
 
 /** The compiled backend, if it was built. */
 const SIDECAR = "socrata-backend";
@@ -40,7 +40,7 @@ async function newestSource(root) {
     }
   };
 
-  for (const name of ["app", "run.py", "requirements.txt", "socrata.spec", "alembic.ini"]) {
+  for (const name of ["app", "scripts", "run.py", "requirements.txt", "socrata.spec", "alembic.ini"]) {
     const path = join(root, name);
     if (!existsSync(path)) continue;
     const info = await stat(path);
@@ -177,14 +177,11 @@ async function main() {
     [
       "Socrata backend",
       "",
-      "This folder holds the Socrata API. The desktop app starts it with a",
-      "Python interpreter found on the PATH.",
+      "The desktop app starts the compiled API in this folder.",
+      "No separate Python installation is needed for a packaged build.",
+      "Use Settings to install optional extraction libraries.",
       "",
-      "Install the dependencies first:",
-      "",
-      "    python -m pip install -r requirements.txt",
-      "",
-      "The app then starts it on 127.0.0.1:8765.",
+      "The desktop API listens on 127.0.0.1:18765.",
       "",
     ].join("\n"),
     "utf8",
